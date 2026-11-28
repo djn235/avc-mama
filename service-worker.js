@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pilulier-maman-v4';
+const CACHE_NAME = 'pilulier-maman-v5';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -33,7 +33,9 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
+  const reqUrl = new URL(event.request.url);
+  const scopePath = new URL(self.registration.scope).pathname;
+  if (event.request.method !== 'GET' || reqUrl.origin !== self.location.origin || !reqUrl.pathname.startsWith(scopePath)) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);

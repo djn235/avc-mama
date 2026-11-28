@@ -26,11 +26,15 @@ const ScheduleEngine = {
     },
 
     expandEveryXHours(startTime = '08:00', intervalHours = 8, wakingOnly = false, wakeStart = '07:00', wakeEnd = '22:00', anchorDate = null, targetDate = null) {
-        const [sh, sm] = startTime.split(':').map(Number);
-        const intervalMs = Math.max(1, Number(intervalHours)) * 3600000;
+        const [sh, sm] = String(startTime || '08:00').split(':').map(Number);
+        const safeH = Number.isInteger(sh) && sh >= 0 && sh <= 23 ? sh : 8;
+        const safeM = Number.isInteger(sm) && sm >= 0 && sm <= 59 ? sm : 0;
+        const parsedHours = Number(intervalHours);
+        const safeHours = Number.isFinite(parsedHours) && parsedHours > 0 ? parsedHours : 8;
+        const intervalMs = Math.max(1, safeHours) * 3600000;
         const target = targetDate || new Date();
-        const anchor = this.parseLocalDate(anchorDate || this.toDateKey(target)) || target;
-        anchor.setHours(sh, sm, 0, 0);
+        const anchor = this.parseLocalDate(anchorDate || this.toDateKey(target)) || new Date(target.getTime());
+        anchor.setHours(safeH, safeM, 0, 0);
         const dayStart = new Date(target.getFullYear(), target.getMonth(), target.getDate());
         const dayEnd = new Date(target.getFullYear(), target.getMonth(), target.getDate() + 1);
 

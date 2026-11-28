@@ -1,7 +1,17 @@
+(() => {
+'use strict';
+
 /**
  * Security Engine: Client-Side Web Crypto API Architecture (AES-256-GCM + PBKDF2)
  */
 class CryptoEngine {
+    static buildVaultAad(version, salt) {
+        return new TextEncoder().encode(JSON.stringify({
+            version: Number(version) || 2,
+            salt: Array.from(salt || [])
+        }));
+    }
+
     static async deriveKey(pin, salt) {
         const enc = new TextEncoder();
         const pinBuffer = enc.encode(pin);
@@ -40,13 +50,16 @@ class CryptoEngine {
         return bytes;
     }
 
-    static async encryptData(dataObj, derivedKey) {
+    static async encryptData(dataObj, derivedKey, aadBytes = null) {
         const enc = new TextEncoder();
         const iv = window.crypto.getRandomValues(new Uint8Array(12));
         const encodedData = enc.encode(JSON.stringify(dataObj));
+        const algorithm = aadBytes
+            ? { name: 'AES-GCM', iv: iv, additionalData: aadBytes }
+            : { name: 'AES-GCM', iv: iv };
 
         const ciphertextBuffer = await window.crypto.subtle.encrypt(
-            { name: 'AES-GCM', iv: iv },
+            algorithm,
             derivedKey,
             encodedData
         );
@@ -57,7 +70,7 @@ class CryptoEngine {
         };
     }
 
-    static async decryptData(encryptedBundle, derivedKey) {
+    static async decryptData(encryptedBundle, derivedKey, aadBytes = null) {
         const dec = new TextDecoder();
         const iv = typeof encryptedBundle.iv === 'string'
             ? CryptoEngine.base64ToUint8Array(encryptedBundle.iv)
@@ -65,9 +78,12 @@ class CryptoEngine {
         const ciphertext = typeof encryptedBundle.ciphertext === 'string'
             ? CryptoEngine.base64ToUint8Array(encryptedBundle.ciphertext)
             : new Uint8Array(encryptedBundle.ciphertext);
+        const algorithm = aadBytes
+            ? { name: 'AES-GCM', iv: iv, additionalData: aadBytes }
+            : { name: 'AES-GCM', iv: iv };
 
         const decryptedBuffer = await window.crypto.subtle.decrypt(
-            { name: 'AES-GCM', iv: iv },
+            algorithm,
             derivedKey,
             ciphertext
         );
@@ -193,6 +209,17 @@ function exportDiagnostics() {
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+const AUTO_LOCK_IDLE_MS = 5 * 60 * 1000;
+const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_IMPORT_MEDICATIONS = 200;
+const MAX_IMPORT_LOGS = 10000;
+const MAX_TIMES_PER_MED = 24;
+const ALLOWED_FREQUENCIES = new Set([
+    'daily', 'once_daily', 'multi_daily', 'every_x_days',
+    'weekly', 'weekdays', 'every_x_hours', 'monthly',
+    'cyclic', 'tapering', 'prn', 'stat'
+]);
+
 /**
  * Core Application State
  */
@@ -210,7 +237,10 @@ const AppState = {
     logs: [],
     persistedSnapshot: null,
     pendingTargetRole: null,
-    targetEditId: null
+    targetEditId: null,
+    lastActivityAt: Date.now(),
+    failedUnlockAttempts: 0,
+    unlockBlockedUntil: 0
 };
 
 let visibleHistoryCount = 50;
@@ -250,8 +280,12 @@ const el = {
     statSnoozed: document.getElementById('statSnoozed'),
     statMissed: document.getElementById('statMissed'),
     modalPin: document.getElementById('modalPin'),
+    pinModalDescription: document.getElementById('pinModalDescription'),
     formPin: document.getElementById('formPin'),
     inputPin: document.getElementById('inputPin'),
+    pinConfirmGroup: document.getElementById('pinConfirmGroup'),
+    inputPinConfirm: document.getElementById('inputPinConfirm'),
+    btnSubmitPinText: document.getElementById('btnSubmitPinText'),
     pinError: document.getElementById('pinError'),
     btnCancelPin: document.getElementById('btnCancelPin'),
     modalMedForm: document.getElementById('modalMedForm'),
@@ -293,11 +327,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (el.lockedVaultBanner) {
             el.lockedVaultBanner.classList.remove('hidden');
             el.lockedVaultBanner.setAttribute('role', 'alert');
-            const heading = el.lockedVaultBanner.querySelector('h3');
+            const heading = el.lockedVaultBanner.querySelector('h2, h3');
             const message = el.lockedVaultBanner.querySelector('p');
             if (heading) heading.textContent = 'Stockage indisponible ou endommagé';
             if (message) message.textContent = `${error.message} Ne videz pas les données du navigateur : cela pourrait supprimer le coffre. Une sauvegarde devra être restaurée après récupération de l’accès au stockage.`;
             if (el.btnUnlockVault) el.btnUnlockVault.disabled = true;
+            if (el.cryptoStatus) el.cryptoStatus.disabled = true;
         }
     }
     setupThemeAndZoom();
@@ -306,6 +341,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupEventListeners();
     setupDateNavigation();
     setupStorageSync();
+    startIdleMonitor();
     initMedicationTimer();
 
     // Keep Web Audio context active across user interactions
@@ -313,6 +349,36 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
     window.addEventListener('keydown', unlockAudio, { passive: true });
 });
+
+function startIdleMonitor() {
+    const touchActivity = () => {
+        AppState.lastActivityAt = Date.now();
+    };
+    ['pointerdown', 'keydown', 'click', 'touchstart', 'scroll'].forEach(evt => {
+        window.addEventListener(evt, touchActivity, { passive: true });
+    });
+
+    const enforceIdleLock = () => {
+        if (AppState.isUnlocked && (Date.now() - AppState.lastActivityAt >= AUTO_LOCK_IDLE_MS)) {
+            lockVault();
+        }
+    };
+
+    window.setInterval(enforceIdleLock, 15000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            enforceIdleLock();
+        }
+    });
+}
+
+function saltsMatch(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
 
 function setupStorageSync() {
     window.addEventListener('storage', async (event) => {
@@ -324,17 +390,24 @@ function setupStorageSync() {
             }
             try {
                 const record = JSON.parse(event.newValue);
-                if (record?.encryptedVault) {
-                    const bundle = typeof record.encryptedVault === 'string'
-                        ? JSON.parse(record.encryptedVault)
-                        : record.encryptedVault;
-                    const decrypted = await CryptoEngine.decryptData(bundle, AppState.activeKey);
-                    AppState.medications = decrypted.medications || [];
-                    AppState.logs = decrypted.logs || [];
-                    AppState.persistedSnapshot = cloneVaultData();
-                    renderAll();
+                if (!record?.encryptedVault || !Array.isArray(record.salt) || !saltsMatch(record.salt, AppState.salt)) {
+                    lockVault();
+                    return;
                 }
-            } catch (_) {}
+                const bundle = typeof record.encryptedVault === 'string'
+                    ? JSON.parse(record.encryptedVault)
+                    : record.encryptedVault;
+                const aad = record.version >= 2 ? CryptoEngine.buildVaultAad(record.version, AppState.salt) : null;
+                const decrypted = await CryptoEngine.decryptData(bundle, AppState.activeKey, aad);
+                AppState.medications = Array.isArray(decrypted.medications) ? decrypted.medications : [];
+                AppState.logs = Array.isArray(decrypted.logs) ? decrypted.logs : [];
+                AppState.persistedSnapshot = cloneVaultData();
+                renderAll();
+            } catch (_) {
+                lockVault();
+            }
+        } else if ((event.key === 'vault_salt' || event.key === 'encrypted_vault') && !event.newValue && AppState.isUnlocked && !storageGet('vault_record')) {
+            lockVault();
         }
     });
 }
@@ -497,24 +570,27 @@ function checkDueMedications() {
     if (!AppState.isUnlocked || !AppState.notificationsEnabled) return;
     const now = new Date();
     const todayKey = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(now) : now.toISOString().split('T')[0];
-    const currentH = String(now.getHours()).padStart(2, '0');
-    const currentM = String(now.getMinutes()).padStart(2, '0');
-    const currentTimeStr = `${currentH}:${currentM}`;
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
     AppState.medications.forEach(med => {
         const doses = window.ScheduleEngine ? window.ScheduleEngine.getDosesForDate(med, now, AppState.logs) : [];
         doses.forEach(dose => {
-            if (!dose.isPrn && !dose.alreadyTaken && dose.status !== 'snoozed' && dose.time === currentTimeStr) {
-                const alertKey = `${dose.doseKey}_${todayKey}_${currentTimeStr}`;
-                if (!AppState.alertedDoses.has(alertKey)) {
-                    AppState.alertedDoses.add(alertKey);
-                    SoundFX.playAlert();
-                    if ('Notification' in window && Notification.permission === 'granted') {
-                        new Notification("💊 Heure de votre médicament !", {
-                            body: `${med.name} (${med.dosage}) - Prévu à ${dose.time}${med.instructions ? ` (${med.instructions})` : ''}`,
-                            icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💊</text></svg>"
-                        });
-                    }
+            if (dose.isPrn || dose.alreadyTaken || dose.status === 'snoozed' || dose.status === 'missed' || !dose.time) return;
+            const [h, m] = String(dose.time).split(':').map(Number);
+            if (!Number.isInteger(h) || !Number.isInteger(m)) return;
+            const scheduledMinutes = h * 60 + m;
+            // 30-minute grace window avoids missed alerts when browsers throttle background timers
+            if (currentMinutes < scheduledMinutes || currentMinutes > scheduledMinutes + 30) return;
+
+            const alertKey = `${dose.doseKey}_${todayKey}`;
+            if (!AppState.alertedDoses.has(alertKey)) {
+                AppState.alertedDoses.add(alertKey);
+                SoundFX.playAlert();
+                if ('Notification' in window && Notification.permission === 'granted') {
+                    new Notification("💊 Rappel Pilulier Maman", {
+                        body: `Une prise est prévue à ${dose.time}. Ouvrez l'application pour consulter le détail.`,
+                        icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💊</text></svg>"
+                    });
                 }
             }
         });
@@ -543,6 +619,14 @@ function closeModal(modalEl) {
     if (!modalEl) return;
     modalEl.classList.add('hidden');
     modalEl.classList.remove('flex');
+    if (modalEl === el.modalPin) {
+        if (el.inputPin) el.inputPin.value = '';
+        if (el.inputPinConfirm) el.inputPinConfirm.value = '';
+        if (el.pinError) el.pinError.classList.add('hidden');
+    } else if (modalEl === el.modalChangePin) {
+        if (el.formChangePin) el.formChangePin.reset();
+        if (el.changePinError) el.changePinError.classList.add('hidden');
+    }
     const returnFocus = modalReturnFocus.get(modalEl);
     modalReturnFocus.delete(modalEl);
     window.requestAnimationFrame(() => {
@@ -582,13 +666,81 @@ function setupNetworkListeners() {
     updateNet();
 }
 
+function getStoredVaultInfo() {
+    const vaultRecordText = storageGet('vault_record');
+    const vaultRecord = vaultRecordText ? JSON.parse(vaultRecordText) : null;
+    const encryptedVault = vaultRecord?.encryptedVault || storageGet('encrypted_vault');
+    return { vaultRecord, encryptedVault };
+}
+
+function validatePassphraseStrength(phrase) {
+    if (typeof phrase !== 'string' || phrase.trim().length === 0 || phrase.length < 12) {
+        throw new Error('Pour créer le coffre, choisissez une phrase secrète d’au moins 12 caractères.');
+    }
+    if (phrase.length > 128) {
+        throw new Error('La phrase secrète ne doit pas dépasser 128 caractères.');
+    }
+    const uniqueChars = new Set(phrase).size;
+    let classes = 0;
+    if (/[a-z]/.test(phrase)) classes++;
+    if (/[A-Z]/.test(phrase)) classes++;
+    if (/[0-9]/.test(phrase)) classes++;
+    if (/[^a-zA-Z0-9]/.test(phrase)) classes++;
+
+    const lower = phrase.toLowerCase();
+    const weakSubstrings = ['12345678', 'abcdefgh', 'azertyui', 'qwertyui', 'password', 'motdepasse'];
+    if (uniqueChars < 5 || weakSubstrings.some(w => lower.includes(w)) || (classes < 2 && !(phrase.length >= 16 && uniqueChars >= 6))) {
+        throw new Error('Phrase secrète trop simple : utilisez au moins 12 caractères avec des caractères variés (lettres, chiffres ou symboles).');
+    }
+}
+
+function openPinModal(targetRole = AppState.currentRole) {
+    if (AppState.storageUnavailable || !AppState.salt) return;
+    AppState.pendingTargetRole = targetRole;
+    let hasVault = false;
+    try {
+        hasVault = Boolean(getStoredVaultInfo().encryptedVault);
+    } catch (_) {
+        hasVault = false;
+    }
+
+    if (el.inputPin) {
+        el.inputPin.value = '';
+        el.inputPin.setAttribute('autocomplete', hasVault ? 'current-password' : 'new-password');
+    }
+    if (el.inputPinConfirm) {
+        el.inputPinConfirm.value = '';
+    }
+    if (el.pinConfirmGroup) {
+        el.pinConfirmGroup.classList.toggle('hidden', hasVault);
+    }
+    if (el.pinModalDescription) {
+        el.pinModalDescription.textContent = hasVault
+            ? 'Saisissez votre phrase secrète pour déverrouiller votre coffre chiffré.'
+            : 'Créez une phrase secrète d’au moins 12 caractères variés et confirmez-la. Sans cette phrase secrète, le coffre ne peut pas être récupéré ; gardez une sauvegarde sûre.';
+    }
+    if (el.btnSubmitPinText) {
+        el.btnSubmitPinText.textContent = hasVault ? 'Déverrouiller' : 'Créer le coffre';
+    }
+    if (el.pinError) el.pinError.classList.add('hidden');
+    openModal(el.modalPin);
+    if (el.inputPin) el.inputPin.focus();
+}
+
 function lockVault() {
-    // Zero-knowledge security: purge memory on lock
+    // Zero-knowledge security: purge memory and open sensitive dialogs on lock
     AppState.activeKey = null;
     AppState.isUnlocked = false;
     AppState.pendingTargetRole = null;
+    AppState.targetEditId = null;
     AppState.medications = [];
     AppState.logs = [];
+    AppState.persistedSnapshot = null;
+    AppState.alertedDoses.clear();
+    AppState.pendingDoseActions.clear();
+
+    if (el.modalMedForm && !el.modalMedForm.classList.contains('hidden')) closeModal(el.modalMedForm);
+    if (el.modalChangePin && !el.modalChangePin.classList.contains('hidden')) closeModal(el.modalChangePin);
 
     if (el.cryptoStatus) {
         el.cryptoStatus.textContent = "🔒 Verrouillé";
@@ -602,11 +754,7 @@ function lockVault() {
 
 function setupEventListeners() {
     if (el.btnUnlockVault) {
-        el.btnUnlockVault.onclick = () => {
-            AppState.pendingTargetRole = AppState.currentRole;
-            openModal(el.modalPin);
-            if (el.inputPin) el.inputPin.focus();
-        };
+        el.btnUnlockVault.onclick = () => openPinModal(AppState.currentRole);
     }
 
     if (el.btnLockVault) {
@@ -614,15 +762,13 @@ function setupEventListeners() {
     }
 
     if (el.cryptoStatus) {
-        el.cryptoStatus.style.cursor = 'pointer';
         el.cryptoStatus.title = "Cliquer pour verrouiller / déverrouiller";
         el.cryptoStatus.onclick = () => {
+            if (AppState.storageUnavailable) return;
             if (AppState.isUnlocked) {
                 lockVault();
             } else {
-                AppState.pendingTargetRole = AppState.currentRole;
-                openModal(el.modalPin);
-                if (el.inputPin) el.inputPin.focus();
+                openPinModal(AppState.currentRole);
             }
         };
     }
@@ -691,9 +837,9 @@ function setupEventListeners() {
     if (el.formChangePin) {
         el.formChangePin.onsubmit = async (e) => {
             e.preventDefault();
-            const cur = el.inputCurrentPin.value.trim();
-            const next = el.inputNewPin.value.trim();
-            const conf = el.inputConfirmPin.value.trim();
+            const cur = el.inputCurrentPin.value;
+            const next = el.inputNewPin.value;
+            const conf = el.inputConfirmPin.value;
             try {
                 await changeMasterPin(cur, next, conf);
                 closeModal(el.modalChangePin);
@@ -750,9 +896,7 @@ function setupEventListeners() {
             const nextRole = roles[(roles.indexOf(AppState.currentRole) + 1) % roles.length];
 
             if (!AppState.isUnlocked) {
-                AppState.pendingTargetRole = nextRole;
-                openModal(el.modalPin);
-                if (el.inputPin) el.inputPin.focus();
+                openPinModal(nextRole);
             } else {
                 switchRole(nextRole);
             }
@@ -762,8 +906,6 @@ function setupEventListeners() {
     if (el.btnCancelPin) {
         el.btnCancelPin.onclick = () => {
             closeModal(el.modalPin);
-            if (el.inputPin) el.inputPin.value = '';
-            if (el.pinError) el.pinError.classList.add('hidden');
         };
     }
 
@@ -777,38 +919,56 @@ function setupEventListeners() {
                 }
                 return;
             }
-            const pin = el.inputPin.value.trim();
-            if (!pin) return;
+            if (Date.now() < AppState.unlockBlockedUntil) {
+                const waitSecs = Math.ceil((AppState.unlockBlockedUntil - Date.now()) / 1000);
+                if (el.pinError) {
+                    el.pinError.textContent = `Trop de tentatives. Réessayez dans ${waitSecs} s.`;
+                    el.pinError.classList.remove('hidden');
+                }
+                return;
+            }
+
+            const pin = el.inputPin ? el.inputPin.value : '';
+            if (!pin || pin.trim().length === 0) return;
 
             const submitBtn = document.getElementById('btnSubmitPin') || el.formPin.querySelector('button[type="submit"]');
-            const btnText = document.getElementById('btnSubmitPinText');
+            const btnText = el.btnSubmitPinText || document.getElementById('btnSubmitPinText');
             const spinner = document.getElementById('pinSpinner');
+            let hasExistingVault = false;
             if (submitBtn) submitBtn.disabled = true;
             if (btnText) btnText.textContent = 'Déchiffrement...';
             if (spinner) spinner.classList.remove('hidden');
 
             try {
+                const { vaultRecord, encryptedVault } = getStoredVaultInfo();
+                hasExistingVault = Boolean(encryptedVault);
+
+                if (!encryptedVault) {
+                    validatePassphraseStrength(pin);
+                    const confirmPin = el.inputPinConfirm ? el.inputPinConfirm.value : '';
+                    if (pin !== confirmPin) {
+                        throw new Error('Les deux phrases secrètes ne correspondent pas.');
+                    }
+                }
+
                 const key = await CryptoEngine.deriveKey(pin, AppState.salt);
-                const vaultRecordText = storageGet('vault_record');
-                const vaultRecord = vaultRecordText ? JSON.parse(vaultRecordText) : null;
-                const encryptedVault = vaultRecord?.encryptedVault || storageGet('encrypted_vault');
 
                 if (encryptedVault) {
                     const parsedBundle = typeof encryptedVault === 'string' ? JSON.parse(encryptedVault) : encryptedVault;
-                    const decrypted = await CryptoEngine.decryptData(parsedBundle, key);
-                    AppState.medications = decrypted.medications || [];
-                    AppState.logs = decrypted.logs || [];
+                    const aad = vaultRecord?.version >= 2 ? CryptoEngine.buildVaultAad(vaultRecord.version, AppState.salt) : null;
+                    const decrypted = await CryptoEngine.decryptData(parsedBundle, key, aad);
+                    AppState.medications = Array.isArray(decrypted.medications) ? decrypted.medications : [];
+                    AppState.logs = Array.isArray(decrypted.logs) ? decrypted.logs : [];
                     AppState.persistedSnapshot = cloneVaultData();
                 } else {
-                    if (pin.length < 12) {
-                        throw new Error('Pour créer le coffre, choisissez une phrase secrète d’au moins 12 caractères.');
-                    }
                     AppState.medications = [];
                     AppState.logs = [];
                     if (!await persistVault(key)) throw new Error('Impossible d’enregistrer le nouveau coffre.');
                 }
 
-
+                AppState.failedUnlockAttempts = 0;
+                AppState.unlockBlockedUntil = 0;
+                AppState.lastActivityAt = Date.now();
                 AppState.activeKey = key;
                 AppState.isUnlocked = true;
                 if (el.cryptoStatus) {
@@ -819,8 +979,6 @@ function setupEventListeners() {
                 if (el.lockedVaultBanner) el.lockedVaultBanner.classList.add('hidden');
                 if (el.btnLockVault) el.btnLockVault.classList.remove('hidden');
                 closeModal(el.modalPin);
-                el.inputPin.value = '';
-                if (el.pinError) el.pinError.classList.add('hidden');
 
                 if (AppState.pendingTargetRole) {
                     switchRole(AppState.pendingTargetRole);
@@ -829,13 +987,20 @@ function setupEventListeners() {
                 renderAll();
             } catch (err) {
                 recordDiagnostic('vault_unlock_failed');
+                if (hasExistingVault) {
+                    AppState.failedUnlockAttempts++;
+                    if (AppState.failedUnlockAttempts >= 3) {
+                        const backoffMs = Math.min(30000, 2000 * (2 ** (AppState.failedUnlockAttempts - 3)));
+                        AppState.unlockBlockedUntil = Date.now() + backoffMs;
+                    }
+                }
                 if (el.pinError) {
                     el.pinError.textContent = err.message || 'Code secret invalide ou échec de déchiffrement';
                     el.pinError.classList.remove('hidden');
                 }
             } finally {
                 if (submitBtn) submitBtn.disabled = false;
-                if (btnText) btnText.textContent = 'Déverrouiller';
+                if (btnText) btnText.textContent = hasExistingVault ? 'Déverrouiller' : 'Créer le coffre';
                 if (spinner) spinner.classList.add('hidden');
             }
         };
@@ -857,22 +1022,19 @@ async function changeMasterPin(currentPin, newPin, confirmPin) {
     if (!AppState.isUnlocked || !AppState.activeKey) {
         throw new Error("L'application doit être déverrouillée.");
     }
-    if (newPin.length < 12) {
-        throw new Error("La nouvelle phrase secrète doit comporter au moins 12 caractères.");
-    }
+    validatePassphraseStrength(newPin);
     if (newPin !== confirmPin) {
         throw new Error("Les nouveaux codes PIN ne correspondent pas.");
     }
 
     // Verify current PIN
     const testKey = await CryptoEngine.deriveKey(currentPin, AppState.salt);
-    const vaultRecordText = storageGet('vault_record');
-    const vaultRecord = vaultRecordText ? JSON.parse(vaultRecordText) : null;
-    const encryptedVault = vaultRecord?.encryptedVault || storageGet('encrypted_vault');
+    const { vaultRecord, encryptedVault } = getStoredVaultInfo();
     if (encryptedVault) {
         try {
             const bundle = typeof encryptedVault === 'string' ? JSON.parse(encryptedVault) : encryptedVault;
-            await CryptoEngine.decryptData(bundle, testKey);
+            const aad = vaultRecord?.version >= 2 ? CryptoEngine.buildVaultAad(vaultRecord.version, AppState.salt) : null;
+            await CryptoEngine.decryptData(bundle, testKey, aad);
         } catch (_) {
             throw new Error("Code PIN actuel incorrect.");
         }
@@ -910,78 +1072,181 @@ function exportVaultJson() {
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+function isValidIsoDateStr(value) {
+    if (!value) return true;
+    return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+        window.ScheduleEngine.toDateKey(window.ScheduleEngine.parseLocalDate(value)) === value;
+}
+
+function sanitizeImportedMedication(med) {
+    if (!med || typeof med !== 'object' || Array.isArray(med)) return null;
+    if (typeof med.id !== 'string' || !med.id || med.id.length > 80) return null;
+    if (typeof med.name !== 'string' || !med.name.trim() || med.name.length > 120) return null;
+    if (med.dosage !== undefined && (typeof med.dosage !== 'string' || med.dosage.length > 80)) return null;
+    if (med.specialty !== undefined && (typeof med.specialty !== 'string' || med.specialty.length > 80)) return null;
+    if (med.instructions !== undefined && (typeof med.instructions !== 'string' || med.instructions.length > 500)) return null;
+    if (med.timing !== undefined && (!med.timing || typeof med.timing !== 'object' || Array.isArray(med.timing))) return null;
+    if (med.schedule !== undefined && (!med.schedule || typeof med.schedule !== 'object' || Array.isArray(med.schedule))) return null;
+
+    const timing = med.timing || {};
+    const schedule = med.schedule || {};
+    const bounds = timing.boundsPeriod;
+    if (bounds !== undefined && (!bounds || typeof bounds !== 'object' || Array.isArray(bounds))) return null;
+    const startDate = bounds?.start || schedule.startDate || '';
+    const endDate = bounds?.end || schedule.endDate || '';
+    if (!isValidIsoDateStr(startDate) || !isValidIsoDateStr(endDate) || (startDate && endDate && startDate > endDate)) return null;
+
+    const frequency = med.frequency || schedule.pattern || 'daily';
+    if (typeof frequency !== 'string' || !ALLOWED_FREQUENCIES.has(frequency)) return null;
+
+    const rawPeriod = timing.period ?? schedule.intervalDays ?? schedule.intervalHours;
+    if (rawPeriod !== undefined && (!Number.isFinite(Number(rawPeriod)) || Number(rawPeriod) <= 0 || Number(rawPeriod) > 3650)) return null;
+
+    const times = Array.isArray(timing.timeOfDay) && timing.timeOfDay.length > 0
+        ? timing.timeOfDay
+        : Array.isArray(med.times) && med.times.length > 0 ? med.times : [med.time || '08:00'];
+    if (!Array.isArray(times) || times.length === 0 || times.length > MAX_TIMES_PER_MED) return null;
+
+    const isPrn = frequency === 'prn' || Boolean(med.asNeeded);
+    if (!isPrn && times.some(time => typeof time !== 'string' || sanitizeTimeInput(time) !== time)) return null;
+    if (frequency === 'every_x_hours' && times.length !== 1) return null;
+
+    const dayNames = new Set(['sun', 'sunday', 'mon', 'monday', 'tue', 'tuesday', 'wed', 'wednesday', 'thu', 'thursday', 'fri', 'friday', 'sat', 'saturday']);
+    let sanitizedDays = [];
+    if (frequency === 'weekly' || frequency === 'weekdays') {
+        const days = Array.isArray(timing.dayOfWeek) && timing.dayOfWeek.length > 0
+            ? timing.dayOfWeek
+            : schedule.weekdays || [];
+        if (!Array.isArray(days) || days.length === 0 || days.length > 7 || days.some(day =>
+            typeof day === 'number' ? !Number.isInteger(day) || day < 0 || day > 6 : !dayNames.has(String(day).toLowerCase())
+        )) return null;
+        sanitizedDays = days.slice();
+    }
+
+    const maxDailyRaw = timing.maxDailyDoses ?? schedule.maxDailyDoses;
+    const minIntervalRaw = timing.minIntervalHours ?? schedule.minIntervalHours;
+    if (isPrn) {
+        if (maxDailyRaw != null && (!Number.isInteger(Number(maxDailyRaw)) || Number(maxDailyRaw) < 1 || Number(maxDailyRaw) > 100)) return null;
+        if (minIntervalRaw != null && (!Number.isFinite(Number(minIntervalRaw)) || Number(minIntervalRaw) <= 0 || Number(minIntervalRaw) > 168)) return null;
+    }
+
+    if (schedule.dayOfMonth != null && (!Number.isInteger(Number(schedule.dayOfMonth)) || Number(schedule.dayOfMonth) < 1 || Number(schedule.dayOfMonth) > 31)) return null;
+    if (schedule.activeDays != null && (!Number.isInteger(Number(schedule.activeDays)) || Number(schedule.activeDays) < 1 || Number(schedule.activeDays) > 365)) return null;
+    if (schedule.restDays != null && (!Number.isInteger(Number(schedule.restDays)) || Number(schedule.restDays) < 0 || Number(schedule.restDays) > 365)) return null;
+
+    const cleanTimes = times.slice();
+    const periodUnit = ['d', 'wk', 'h'].includes(timing.periodUnit) ? timing.periodUnit : (frequency === 'every_x_hours' ? 'h' : frequency === 'weekly' ? 'wk' : 'd');
+
+    const cleaned = {
+        id: med.id,
+        name: med.name.trim().slice(0, 120),
+        dosage: (med.dosage || '').trim().slice(0, 80),
+        specialty: (med.specialty || 'Autres-Généraliste').trim().slice(0, 80),
+        instructions: (med.instructions || '').trim().slice(0, 500),
+        frequency,
+        asNeeded: isPrn,
+        times: cleanTimes,
+        time: cleanTimes[0] || '08:00',
+        timing: {
+            boundsPeriod: {
+                start: startDate || null,
+                end: endDate || null
+            },
+            frequency: isPrn ? 0 : 1,
+            period: rawPeriod !== undefined ? Number(rawPeriod) : 1,
+            periodUnit,
+            dayOfWeek: sanitizedDays,
+            timeOfDay: cleanTimes,
+            maxDailyDoses: isPrn && maxDailyRaw != null ? Number(maxDailyRaw) : null,
+            minIntervalHours: isPrn && minIntervalRaw != null ? Number(minIntervalRaw) : null
+        }
+    };
+
+    if (med.schedule) {
+        cleaned.schedule = {
+            pattern: frequency,
+            startDate: startDate || undefined,
+            endDate: endDate || undefined,
+            dayOfMonth: schedule.dayOfMonth != null ? Number(schedule.dayOfMonth) : undefined,
+            activeDays: schedule.activeDays != null ? Number(schedule.activeDays) : undefined,
+            restDays: schedule.restDays != null ? Number(schedule.restDays) : undefined
+        };
+    }
+
+    return cleaned;
+}
+
+function sanitizeImportedLog(log) {
+    if (!log || typeof log !== 'object' || Array.isArray(log)) return null;
+    if (typeof log.id !== 'string' || !log.id || log.id.length > 80) return null;
+    if (typeof log.medId !== 'string' || log.medId.length > 80) return null;
+    if (!['taken', 'missed', 'snoozed'].includes(log.action)) return null;
+    if (typeof log.timestamp !== 'string' || !Number.isFinite(Date.parse(log.timestamp))) return null;
+    if (log.dateKey !== undefined && log.dateKey !== null && !isValidIsoDateStr(log.dateKey)) return null;
+    if (log.medName !== undefined && (typeof log.medName !== 'string' || log.medName.length > 120)) return null;
+    if (log.timeSlot !== undefined && log.timeSlot !== null && (typeof log.timeSlot !== 'string' || log.timeSlot.length > 40)) return null;
+    if (log.time !== undefined && log.time !== null && (typeof log.time !== 'string' || log.time.length > 40)) return null;
+    if (log.doseKey !== undefined && log.doseKey !== null && (typeof log.doseKey !== 'string' || log.doseKey.length > 120)) return null;
+
+    return {
+        id: log.id,
+        medId: log.medId,
+        doseKey: log.doseKey || null,
+        medName: (log.medName || 'Médicament').slice(0, 120),
+        timeSlot: log.timeSlot ?? log.time ?? null,
+        time: log.time ?? log.timeSlot ?? null,
+        action: log.action,
+        dateKey: log.dateKey || window.ScheduleEngine.toDateKey(new Date(log.timestamp)),
+        timestamp: new Date(log.timestamp).toISOString()
+    };
+}
+
 async function importVaultJson(file) {
     if (!AppState.isUnlocked || !file) return;
     try {
+        if (file.size > MAX_IMPORT_FILE_BYTES) {
+            alert(`Fichier trop volumineux (max ${Math.round(MAX_IMPORT_FILE_BYTES / (1024 * 1024))} Mo).`);
+            return;
+        }
         const text = await file.text();
         const data = JSON.parse(text);
-        if (!Array.isArray(data.medications)) {
+        if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.medications)) {
             alert("Format invalide : données de médicaments introuvables.");
             return;
         }
-        const importedLogs = Array.isArray(data.logs) ? data.logs : [];
-        const validMedications = data.medications.every(med => {
-            if (!med || typeof med !== 'object' || Array.isArray(med) ||
-                typeof med.id !== 'string' || !med.id || typeof med.name !== 'string' ||
-                (med.timing !== undefined && (!med.timing || typeof med.timing !== 'object' || Array.isArray(med.timing)))) return false;
-            const timing = med.timing || {};
-            const bounds = timing.boundsPeriod;
-            if (bounds !== undefined && (!bounds || typeof bounds !== 'object' || Array.isArray(bounds))) return false;
-            const startDate = bounds?.start || med.schedule?.startDate || '';
-            const endDate = bounds?.end || med.schedule?.endDate || '';
-            const validDate = value => !value || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-                ScheduleEngine.toDateKey(ScheduleEngine.parseLocalDate(value)) === value);
-            if (!validDate(startDate) || !validDate(endDate) || (startDate && endDate && startDate > endDate)) return false;
-            if (timing.period !== undefined && (!Number.isFinite(Number(timing.period)) || Number(timing.period) <= 0)) return false;
-            const frequency = med.frequency || med.schedule?.pattern || 'daily';
-            const times = Array.isArray(timing.timeOfDay) && timing.timeOfDay.length > 0
-                ? timing.timeOfDay
-                : Array.isArray(med.times) && med.times.length > 0 ? med.times : [med.time || '08:00'];
-            if (!Array.isArray(times) || times.length === 0) return false;
-            if (frequency !== 'prn' && !med.asNeeded && times.some(time => sanitizeTimeInput(time) !== time)) return false;
-            if (frequency === 'every_x_hours' && times.length !== 1) return false;
-            if (frequency === 'weekly' || frequency === 'weekdays') {
-                const days = Array.isArray(timing.dayOfWeek) && timing.dayOfWeek.length > 0
-                    ? timing.dayOfWeek
-                    : med.schedule?.weekdays || [];
-                const dayNames = new Set(['sun', 'sunday', 'mon', 'monday', 'tue', 'tuesday', 'wed', 'wednesday', 'thu', 'thursday', 'fri', 'friday', 'sat', 'saturday']);
-                if (!Array.isArray(days) || days.length === 0 || days.some(day =>
-                    typeof day === 'number' ? !Number.isInteger(day) || day < 0 || day > 6 : !dayNames.has(String(day).toLowerCase())
-                )) return false;
-            }
-            if (frequency === 'prn') {
-                if (timing.maxDailyDoses != null && (!Number.isInteger(Number(timing.maxDailyDoses)) || Number(timing.maxDailyDoses) < 1)) return false;
-                if (timing.minIntervalHours != null && (!Number.isFinite(Number(timing.minIntervalHours)) || Number(timing.minIntervalHours) <= 0)) return false;
-            }
-            return true;
-        });
-        const validLogs = importedLogs.every(log =>
-            log && typeof log === 'object' && !Array.isArray(log) &&
-            typeof log.id === 'string' && log.id.length > 0 &&
-            typeof log.medId === 'string' &&
-            ['taken', 'missed', 'snoozed'].includes(log.action) &&
-            typeof log.timestamp === 'string' && Number.isFinite(Date.parse(log.timestamp)) &&
-            (!log.dateKey || /^\d{4}-\d{2}-\d{2}$/.test(log.dateKey))
-        );
-        if (!validMedications || !validLogs || new Set(data.medications.map(med => med.id)).size !== data.medications.length) {
+        const rawLogs = Array.isArray(data.logs) ? data.logs : [];
+        if (data.medications.length > MAX_IMPORT_MEDICATIONS || rawLogs.length > MAX_IMPORT_LOGS) {
+            alert(`Sauvegarde trop volumineuse (max ${MAX_IMPORT_MEDICATIONS} médicaments et ${MAX_IMPORT_LOGS} entrées d'historique).`);
+            return;
+        }
+
+        const sanitizedMedications = data.medications.map(sanitizeImportedMedication);
+        const sanitizedLogs = rawLogs.map(sanitizeImportedLog);
+        const hasUniqueIds = new Set(sanitizedMedications.filter(Boolean).map(med => med.id)).size === data.medications.length;
+
+        if (sanitizedMedications.some(m => !m) || sanitizedLogs.some(l => !l) || !hasUniqueIds) {
             alert('Format de sauvegarde invalide ou incomplet. Aucune donnée n’a été importée.');
             return;
         }
-        const merge = window.confirm(`Sauvegarde trouvée (${data.medications.length} médicament(s)).\n\nCliquez sur OK pour fusionner avec vos données actuelles, ou sur Annuler pour les remplacer.`);
+        const merge = window.confirm(`Sauvegarde trouvée (${sanitizedMedications.length} médicament(s)).\n\nCliquez sur OK pour fusionner avec vos données actuelles, ou sur Annuler pour les remplacer.`);
         let nextMedications = cloneVaultData().medications;
         let nextLogs = cloneVaultData().logs;
         if (merge) {
-            data.medications.forEach(newM => {
+            sanitizedMedications.forEach(newM => {
                 const idx = nextMedications.findIndex(m => m.id === newM.id);
                 if (idx !== -1) nextMedications[idx] = newM;
                 else nextMedications.push(newM);
             });
-            importedLogs.forEach(newL => {
+            sanitizedLogs.forEach(newL => {
                 if (!nextLogs.some(l => l.id === newL.id)) nextLogs.push(newL);
             });
         } else {
-            nextMedications = data.medications;
-            nextLogs = importedLogs;
+            nextMedications = sanitizedMedications;
+            nextLogs = sanitizedLogs;
+        }
+        if (nextMedications.length > MAX_IMPORT_MEDICATIONS || nextLogs.length > MAX_IMPORT_LOGS) {
+            alert('La fusion dépasse la capacité maximale autorisée.');
+            return;
         }
         AppState.medications = nextMedications;
         AppState.logs = nextLogs;
@@ -996,34 +1261,38 @@ async function importVaultJson(file) {
 
 function sanitizeCsvCell(value) {
     let str = String(value ?? '');
-    // Neutralize formula injection triggers: =, +, -, @, tabs, and carriage returns
-    if (/^[=+\-@\t\r]/.test(str)) {
+    // Neutralize formula injection triggers even with leading whitespace: =, +, -, @, tabs, CR
+    if (/^\s*[=+\-@\t\r]/.test(str)) {
         str = "'" + str;
     }
     return `"${str.replace(/"/g, '""')}"`;
 }
 
 function exportHistoryCsv() {
+    if (!AppState.isUnlocked) return;
     if (!AppState.logs || AppState.logs.length === 0) {
         alert("Aucun historique disponible pour l'exportation.");
         return;
     }
+    if (!window.confirm('Cet export CSV contient votre historique de prises en texte lisible. Enregistrez-le uniquement dans un emplacement privé. Continuer ?')) return;
     const header = "Date,Heure,Medicament,Heure_Prevue,Action\n";
     const rows = AppState.logs.map(log => {
         const d = new Date(log.timestamp);
-        const dateStr = log.dateKey || d.toISOString().split('T')[0];
-        const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const dateFallback = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(d) : d.toISOString().split('T')[0];
+        const dateStr = sanitizeCsvCell(log.dateKey || dateFallback);
+        const timeStr = sanitizeCsvCell(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         const medName = sanitizeCsvCell(log.medName);
         const timeSlot = sanitizeCsvCell(log.timeSlot || log.time || '');
         const action = sanitizeCsvCell(log.action || '');
         return `${dateStr},${timeStr},${medName},${timeSlot},${action}`;
     }).join("\n");
 
+    const fileDate = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date()) : new Date().toISOString().split('T')[0];
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Historique_Pilulier_Maman_${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `Historique_Pilulier_Maman_${fileDate}.csv`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -1065,9 +1334,11 @@ async function persistVault(keyInstance = AppState.activeKey, saltInstance = App
         logs: AppState.logs
     };
     try {
-        const encryptedVault = await CryptoEngine.encryptData(payload, keyInstance);
+        const version = 2;
+        const aad = CryptoEngine.buildVaultAad(version, saltInstance);
+        const encryptedVault = await CryptoEngine.encryptData(payload, keyInstance, aad);
         const record = {
-            version: 1,
+            version,
             salt: Array.from(saltInstance),
             encryptedVault
         };
@@ -1439,7 +1710,8 @@ async function removeDoseLog(doseKey, medId = null, timeSlot = null) {
     const dateKey = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(AppState.selectedDate || new Date()) : '';
     AppState.logs = AppState.logs.filter(log => {
         if (log.doseKey === doseKey) return false;
-        if (medId && log.medId === medId && (log.dateKey === dateKey || log.timestamp?.startsWith(dateKey))) {
+        const logDateKey = log.dateKey || (log.timestamp && window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date(log.timestamp)) : '');
+        if (medId && log.medId === medId && logDateKey === dateKey) {
             if (timeSlot && (log.timeSlot === timeSlot || log.time === timeSlot)) return false;
         }
         return true;
@@ -1472,7 +1744,12 @@ function renderHelperView() {
         });
     });
 
-    const targetDayLogs = AppState.logs.filter(l => (l.dateKey === targetDateStr || (l.timestamp && l.timestamp.startsWith(targetDateStr))));
+    const getLogDateKey = (log) => {
+        if (log.dateKey) return log.dateKey;
+        if (!log.timestamp) return '';
+        return window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date(log.timestamp)) : log.timestamp.split('T')[0];
+    };
+    const targetDayLogs = AppState.logs.filter(l => getLogDateKey(l) === targetDateStr);
     const takenLogs = targetDayLogs.filter(l => l.action === 'taken');
     const snoozedLogs = targetDayLogs.filter(l => l.action === 'snoozed');
     const missedLogs = targetDayLogs.filter(l => l.action === 'missed');
@@ -1529,7 +1806,7 @@ function renderHelperView() {
     const cutoff = range === 'all' ? null : new Date(Date.now() - Number(range) * 86400000);
     const filteredLogs = AppState.logs.slice().reverse().filter(log => {
         if (!cutoff) return true;
-        const dateKey = log.dateKey || (log.timestamp ? log.timestamp.split('T')[0] : '');
+        const dateKey = getLogDateKey(log);
         const logDate = new Date(`${dateKey}T00:00:00`);
         return !Number.isNaN(logDate.getTime()) && logDate >= cutoff;
     });
@@ -1864,10 +2141,10 @@ function buildMedicationFromForm(existingId = null) {
 
     return {
         id: existingId || crypto.randomUUID(),
-        name: document.getElementById('medName')?.value.trim() || 'Médicament',
-        dosage: document.getElementById('medDosage')?.value.trim() || '',
-        specialty: document.getElementById('medSpecialty')?.value.trim() || 'Autres-Généraliste',
-        instructions: document.getElementById('medInstructions')?.value.trim() || '',
+        name: (document.getElementById('medName')?.value.trim() || 'Médicament').slice(0, 120),
+        dosage: (document.getElementById('medDosage')?.value.trim() || '').slice(0, 80),
+        specialty: (document.getElementById('medSpecialty')?.value.trim() || 'Autres-Généraliste').slice(0, 80),
+        instructions: (document.getElementById('medInstructions')?.value.trim() || '').slice(0, 500),
         frequency,
         asNeeded,
         times: timeOfDay,
@@ -1933,3 +2210,6 @@ if (el.formMed) {
         renderAll();
     };
 }
+
+window.recordDiagnostic = recordDiagnostic;
+})();
