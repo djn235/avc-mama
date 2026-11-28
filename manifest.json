@@ -1,0 +1,21 @@
+{
+  "id": "pilulier-maman-pwa",
+  "name": "Pilulier Maman - Version Modulaire",
+  "short_name": "Pilulier Maman",
+  "description": "Application médicale sécurisée de gestion et suivi des prises de médicaments",
+  "lang": "fr",
+  "scope": "./",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#059669",
+  "categories": ["medical", "health"],
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

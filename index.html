@@ -3,45 +3,50 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#059669">
     <title>Pilulier Maman - Version Modulaire</title>
     <!-- Content Security Policy -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; font-src 'self' https:; img-src 'self' data:; connect-src 'self'; worker-src 'self' blob:;">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class'
-        }
-    </script>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self' blob:;">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="icon.svg">
+    <link rel="manifest" href="manifest.json">
     <link rel="stylesheet" href="style.css">
 </head>
 <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-full flex flex-col transition-colors duration-200">
 
     <!-- Header -->
     <header class="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-0 z-30 shadow-sm">
-        <div class="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
+        <div class="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center space-x-3">
                 <div class="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-bold text-xl">
                     💊
                 </div>
                 <div>
                     <h1 class="text-xl font-bold tracking-tight">Pilulier Maman</h1>
-                    <div class="flex items-center space-x-2 text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5 text-xs">
                         <span id="roleBadge" class="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-medium">Mode Patient</span>
                         <span id="netStatus" class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">En ligne</span>
-                        <span id="cryptoStatus" class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">🔒 Verrouillé</span>
+                        <span id="offlineReadinessStatus" role="status" aria-live="polite" class="hidden px-2 py-0.5 rounded-full"></span>
+                        <button type="button" id="cryptoStatus" class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 text-xs font-medium cursor-pointer" aria-label="État du coffre : Verrouillé. Cliquer pour déverrouiller.">🔒 Verrouillé</button>
                     </div>
                 </div>
             </div>
 
             <!-- Global Controls -->
-            <div class="flex items-center space-x-2">
-                <button id="btnZoomToggle" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-bold text-sm" title="Taille du texte">
+            <div class="flex flex-wrap items-center justify-end gap-2 max-w-full">
+                <button id="btnLockVault" class="px-2.5 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold hidden transition cursor-pointer" title="Verrouiller le coffre">
+                    🔒 Verrouiller
+                </button>
+                <button id="btnToggleNotifications" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm transition cursor-pointer" title="Activer les rappels et alertes de prise">
+                    🔔
+                </button>
+                <button id="btnZoomToggle" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-bold text-sm transition cursor-pointer" title="Taille du texte">
                     A+ / A-
                 </button>
-                <button id="btnThemeToggle" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm" title="Changer le thème">
+                <button id="btnThemeToggle" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm transition cursor-pointer" title="Changer le thème">
                     🌙
                 </button>
-                <button id="btnSwitchRole" class="px-3 py-2 rounded-lg bg-emerald-600 text-white font-medium text-sm hover:bg-emerald-700 transition">
+                <button id="btnSwitchRole" class="px-3 py-2 rounded-lg bg-emerald-600 text-white font-medium text-sm hover:bg-emerald-700 transition cursor-pointer">
                     Changer de Mode
                 </button>
             </div>
@@ -51,17 +56,47 @@
     <!-- Main Content -->
     <main class="flex-1 max-w-4xl w-full mx-auto p-4 space-y-6">
 
+        <!-- Print Prescription Header (visible only on physical print) -->
+        <div id="printPrescriptionHeader" class="hidden mb-6 border-b-2 border-slate-900 pb-3">
+            <div class="flex justify-between items-start">
+                <div>
+                    <h2 class="text-2xl font-black uppercase tracking-tight text-slate-900">Ordonnance Médicale & Posologie</h2>
+                    <p class="text-xs text-slate-600 font-medium">Pilulier Maman - Plan de traitement sécurisé</p>
+                </div>
+                <div class="text-right text-xs text-slate-600">
+                    <p id="printPrescriptionDate" class="font-semibold"></p>
+                    <p class="italic text-[10px] text-slate-500">Document généré automatiquement</p>
+                </div>
+            </div>
+        </div>
+
         <!-- Banner for Locked Vault -->
         <div id="lockedVaultBanner" class="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl flex flex-col md:flex-row items-center justify-between gap-3">
             <div class="flex items-center space-x-3">
                 <span class="text-2xl">🔒</span>
                 <div>
-                    <h3 class="font-bold text-amber-900 dark:text-amber-200">Coffre-fort d'ordonnance verrouillé</h3>
+                    <h2 class="font-bold text-amber-900 dark:text-amber-200">Coffre-fort d'ordonnance verrouillé</h2>
                     <p class="text-xs text-amber-700 dark:text-amber-400">Veuillez déverrouiller le coffre avec le PIN master pour accéder aux données cryptées AES-256-GCM.</p>
                 </div>
             </div>
-            <button id="btnUnlockVault" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg shadow-sm">
+            <button id="btnUnlockVault" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg shadow-sm cursor-pointer">
                 Déverrouiller
+            </button>
+        </div>
+
+        <!-- Date Navigation Bar -->
+        <div id="dateNavigation" class="bg-white dark:bg-slate-800 rounded-xl p-3 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between text-sm">
+            <button id="btnPrevDate" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold transition text-xs flex items-center space-x-1 cursor-pointer" title="Jour précédent">
+                <span>◀</span> <span class="hidden sm:inline">Précédent</span>
+            </button>
+            <div class="flex items-center space-x-2">
+                <span id="displaySelectedDate" class="font-bold text-slate-900 dark:text-slate-100 text-sm sm:text-base">Aujourd'hui</span>
+                <button id="btnResetToday" type="button" class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-semibold hidden hover:bg-emerald-200 dark:hover:bg-emerald-800 cursor-pointer transition">
+                    Aujourd'hui
+                </button>
+            </div>
+            <button id="btnNextDate" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold transition text-xs flex items-center space-x-1 cursor-pointer" title="Jour suivant">
+                <span class="hidden sm:inline">Suivant</span> <span>▶</span>
             </button>
         </div>
 
@@ -69,7 +104,7 @@
         <section id="viewPatient" class="space-y-4">
             <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm">
                 <div class="flex justify-between items-center mb-3">
-                    <h2 class="text-lg font-bold">Prises d'aujourd'hui</h2>
+                    <h2 id="patientViewTitle" class="text-lg font-bold">Prises de la journée</h2>
                     <span id="dailyProgress" class="text-sm font-semibold text-emerald-600 dark:text-emerald-400">0/0 pris</span>
                 </div>
                 <div id="patientMedList" class="space-y-3">
@@ -105,28 +140,42 @@
 
                 <!-- Section des alertes et doses manquées critiques -->
                 <div class="mb-4 p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl">
-                    <h3 class="font-bold text-sm text-rose-800 dark:text-rose-300 mb-2">⚠️ Vigilance : Doses manquées ou ignorées aujourd'hui</h3>
+                    <h3 class="font-bold text-sm text-rose-800 dark:text-rose-300 mb-2">⚠️ Vigilance : Doses manquées ou ignorées pour cette date</h3>
                     <div id="helperMissedList" class="space-y-2 text-xs">
-                        <p class="text-slate-400">Aucune dose manquée pour le moment.</p>
+                        <p class="text-slate-400">Aucune anomalie signalée pour le moment.</p>
                     </div>
                 </div>
 
-                <h3 class="font-bold text-sm mb-2">Historique complet des actions</h3>
+                <div class="flex items-center justify-between mb-2">
+                    <h3 class="font-bold text-sm">Historique complet des actions</h3>
+                    <button id="btnExportHistoryCsv" type="button" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                        📥 Exporter CSV
+                    </button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label for="historyRange" class="sr-only">Période d’historique</label>
+                    <select id="historyRange" class="text-xs px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                        <option value="30">30 derniers jours</option>
+                        <option value="90">90 derniers jours</option>
+                        <option value="all">Tout l’historique</option>
+                    </select>
+                </div>
                 <div id="helperLogList" class="space-y-2 max-h-60 overflow-y-auto text-sm">
                     <p class="text-slate-400 text-center py-4">Aucun enregistrement pour l'instant.</p>
                 </div>
+                <button id="btnLoadMoreLogs" type="button" class="hidden mt-2 w-full text-xs px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold">Afficher plus</button>
             </div>
         </section>
 
         <!-- Role: Doctor View -->
         <section id="viewDoctor" class="hidden space-y-6">
             <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm">
-                <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-4">
+                <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-2">
                     <h2 class="text-lg font-bold">Gestion des Médicaments (Médecin)</h2>
                     
                     <div class="flex items-center space-x-2 w-full md:w-auto">
                         <!-- Filtre par Spécialité -->
-                        <select id="filterSpecialty" aria-label="Filtrer par spécialité" class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-xs font-semibold focus:ring-2 focus:ring-emerald-500">
+                        <select id="filterSpecialty" aria-label="Filtrer par spécialité" class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-semibold focus:ring-2 focus:ring-emerald-500">
                             <option value="ALL">Toutes les spécialités</option>
                             <option value="Autres-Généraliste">Médecin Généraliste et Autres Spécialistes</option>
                             <option value="Cardiologue">Cardiologue</option>
@@ -136,58 +185,99 @@
                             <option value="Gastrologue">Gastrologue</option>
                         </select>
 
-                        <button id="btnOpenAddMed" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 whitespace-nowrap">
+                        <button id="btnOpenAddMed" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 whitespace-nowrap cursor-pointer">
                             + Ajouter
                         </button>
                     </div>
                 </div>
 
+                <div class="text-xs text-amber-800 dark:text-amber-300 mb-4 bg-amber-50 dark:bg-amber-950/30 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800">
+                    ⚠️ <strong>Mode Prescription :</strong> Vous pouvez ici ajouter, modifier ou retirer des médicaments. Pensez à exporter une sauvegarde après chaque changement d’ordonnance.
+                </div>
+
                 <div id="doctorMedList" class="space-y-3">
                     <p class="text-slate-400 text-center py-4">Aucun médicament configuré.</p>
                 </div>
+
+                <!-- Backup & Security Section for Doctor -->
+                <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200 dark:border-slate-700 mt-4 text-xs">
+                    <button type="button" id="btnExportJson" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>📥 Exporter Sauvegarde (JSON)</span>
+                    </button>
+                    <button type="button" id="btnExportDiagnostics" title="Exporter les codes d’erreur techniques, sans données de santé" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>Exporter les diagnostics</span>
+                    </button>
+                    <button type="button" id="btnResetAllData" title="Effacer définitivement le coffre, l'historique et les réglages de cet appareil" class="px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 hover:bg-rose-200 dark:hover:bg-rose-900 font-semibold text-rose-700 dark:text-rose-300 flex items-center space-x-1 cursor-pointer">
+                        <span>🗑️ Réinitialiser tout</span>
+                    </button>
+                    <label id="lblImportJson" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>📤 Restaurer Sauvegarde</span>
+                        <input type="file" id="inputImportJson" accept=".json" class="hidden">
+                    </label>
+                    <button type="button" id="btnOpenChangePin" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>🔑 Changer le code PIN</span>
+                    </button>
+                    <button type="button" id="btnPrintPrescription" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>🖨️ Imprimer l'ordonnance</span>
+                    </button>
+                </div>
             </div>
         </section>
+
+        <details class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 text-sm">
+            <summary class="cursor-pointer font-semibold text-slate-700 dark:text-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600">Confidentialité et données</summary>
+            <div class="mt-3 space-y-2 text-slate-600 dark:text-slate-300">
+                <p>Les médicaments, posologies, consignes et historiques sont enregistrés dans le stockage local de ce navigateur, dans un coffre chiffré avec votre phrase secrète. Ils restent sur cet appareil dans l’utilisation actuelle de l’application; aucune donnée de santé n’est envoyée à un service distant par l’application.</p>
+                <p>Les sauvegardes JSON et les exports CSV sont des fichiers lisibles contenant des données de santé. Gardez-les dans un emplacement privé et supprimez-les aussi de vos téléchargements si vous n’en avez plus besoin.</p>
+                <p>La suppression des données de ce site dans les réglages du navigateur peut effacer définitivement le coffre et son historique. Conservez une sauvegarde privée pour pouvoir les restaurer. L’application ne peut pas récupérer une phrase secrète oubliée.</p>
+                <p>Avant de partager l’application, la personne responsable des données dans la famille doit ajouter ses coordonnées et vérifier cette notice pour le mode de partage prévu.</p>
+                <p class="text-xs text-slate-500 dark:text-slate-400">Cette notice décrit le fonctionnement local actuel; elle ne remplace pas une politique de confidentialité pour une diffusion publique.</p>
+            </div>
+        </details>
     </main>
 
     <!-- Modal PIN Master & Cryptage -->
-    <div id="modalPin" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div id="modalPin" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
         <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700">
-            <h3 class="text-lg font-bold text-center mb-2">Authentification Requise</h3>
-            <p class="text-xs text-slate-500 text-center mb-4">Saisissez le code PIN Master pour déverrouiller la clé AES-256-GCM (PBKDF2).</p>
+            <h2 id="pinModalTitle" class="text-lg font-bold text-center mb-2">Authentification Requise</h2>
+            <p class="text-xs text-slate-500 text-center mb-4">Saisissez votre phrase secrète. Pour créer un coffre, utilisez au moins 12 caractères. Sans cette phrase secrète, le coffre ne peut pas être récupéré ; gardez une sauvegarde sûre.</p>
             
             <form id="formPin" class="space-y-4">
                 <div>
-                    <label for="inputPin" class="sr-only">Code PIN Master</label>
-                    <input type="password" inputmode="numeric" id="inputPin" maxlength="8" placeholder="Entrez le PIN (ex: 1234)" 
-                        class="w-full text-center tracking-widest text-xl font-mono py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <label for="inputPin" class="sr-only">Phrase secrète</label>
+                    <input type="password" id="inputPin" maxlength="64" placeholder="Entrez votre phrase secrète" 
+                        class="w-full text-center tracking-widest text-xl font-mono py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
                 </div>
-                <div id="pinError" class="text-xs text-rose-500 text-center hidden">Code PIN invalide ou échec de déchiffrement</div>
+                <div id="pinError" role="alert" aria-atomic="true" class="text-xs text-rose-500 text-center hidden">Code PIN invalide ou échec de déchiffrement</div>
                 <div class="flex space-x-2">
-                    <button type="button" id="btnCancelPin" class="flex-1 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm font-semibold">Annuler</button>
-                    <button type="submit" class="flex-1 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700">Déverrouiller</button>
+                    <button type="button" id="btnCancelPin" class="flex-1 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm font-semibold cursor-pointer">Annuler</button>
+                    <button type="submit" id="btnSubmitPin" class="flex-1 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 flex items-center justify-center cursor-pointer">
+                        <span id="btnSubmitPinText">Déverrouiller</span>
+                        <span id="pinSpinner" class="hidden ml-2 animate-spin">⏳</span>
+                    </button>
                 </div>
             </form>
         </div>
     </div>
 
     <!-- Modal Formulaire Médicament -->
-    <div id="modalMedForm" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div id="modalMedForm" role="dialog" aria-modal="true" aria-labelledby="medFormTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
         <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
-            <h3 id="medFormTitle" class="text-lg font-bold mb-4">Ajouter un médicament</h3>
+            <h2 id="medFormTitle" class="text-lg font-bold mb-4">Ajouter un médicament</h2>
             <form id="formMed" class="space-y-3">
                 <input type="hidden" id="medId">
                 <div>
                     <label for="medName" class="block text-xs font-semibold mb-1">Nom du médicament</label>
-                    <input type="text" id="medName" required placeholder="ex: Paracétamol" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm focus:ring-2 focus:ring-emerald-500">
+                    <input type="text" id="medName" required placeholder="ex: Paracétamol" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                     <div>
                         <label for="medDosage" class="block text-xs font-semibold mb-1">Dosage</label>
-                        <input type="text" id="medDosage" required placeholder="ex: 1000 mg" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm focus:ring-2 focus:ring-emerald-500">
+                        <input type="text" id="medDosage" required placeholder="ex: 1000 mg" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
                     </div>
                     <div>
                         <label for="medSpecialty" class="block text-xs font-semibold mb-1">Spécialité / Médecin</label>
-                        <select id="medSpecialty" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm focus:ring-2 focus:ring-emerald-500">
+                        <select id="medSpecialty" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
                             <option value="Autres-Généraliste">Médecin Généraliste et Autres Spécialistes</option>
                             <option value="Cardiologue">Cardiologue</option>
                             <option value="Neurologue">Neurologue</option>
@@ -197,33 +287,123 @@
                         </select>
                     </div>
                 </div>
-                <div class="grid grid-cols-2 gap-2">
-					<div>
-						<label class="block text-xs font-semibold mb-1">Fréquence</label>
-						<select id="medFrequency" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm focus:ring-2 focus:ring-emerald-500">
-							<option value="daily">Chaque jour (Quotidien)</option>
-							<option value="weekly">1 fois par semaine</option>
-							<option value="interval">Tous les X jours / Alterné</option>
-						</select>
-					</div>
-					<div>
-						<label class="block text-xs font-semibold mb-1">Heures de prise (ex: 08:00, 20:00)</label>
-						<input type="text" id="medTimes" required placeholder="08:00, 20:00" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm font-semibold font-mono focus:ring-2 focus:ring-emerald-500">
-					</div>
-				</div>
+                <div id="medTimesGroup">
+                    <label for="medTimes" class="block text-xs font-semibold mb-1">Heure(s) de prise (séparées par une virgule)</label>
+                    <input type="text" id="medTimes" placeholder="ex: 08:00 ou 08:00, 20:00" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+                    <div>
+                        <label for="medFrequency" class="block text-xs font-semibold mb-1">Fréquence</label>
+                        <select id="medFrequency" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500">
+                            <option value="daily">Quotidien</option>
+                            <option value="every_x_days">Tous les X jours</option>
+                            <option value="weekly">Jours de la semaine</option>
+                            <option value="every_x_hours">Toutes les X heures</option>
+                            <option value="prn">Si besoin (PRN)</option>
+                            <option value="stat">Dose unique (STAT)</option>
+                        </select>
+                    </div>
+
+                    <div id="medPeriodGroup">
+                        <label for="medPeriod" class="block text-xs font-semibold mb-1">Intervalle (période)</label>
+                        <input id="medPeriod" type="number" min="1" value="1" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                    </div>
+
+                    <div id="medPeriodUnitGroup">
+                        <label for="medPeriodUnit" class="block text-xs font-semibold mb-1">Unité</label>
+                        <select id="medPeriodUnit" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500">
+                            <option value="d">Jour(s)</option>
+                            <option value="wk">Semaine(s)</option>
+                            <option value="h">Heure(s)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Weekday checkboxes (visible when weekly) -->
+                <div id="weeklyDaysGroup" class="mt-3 hidden">
+                    <span class="block text-xs font-semibold mb-1">Jours actifs</span>
+                    <div class="flex flex-wrap gap-2 text-xs">
+                        <label class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 flex items-center space-x-1 cursor-pointer"><input type="checkbox" name="medDayOfWeek" value="mon" /> <span>Lun</span></label>
+                        <label class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 flex items-center space-x-1 cursor-pointer"><input type="checkbox" name="medDayOfWeek" value="tue" /> <span>Mar</span></label>
+                        <label class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 flex items-center space-x-1 cursor-pointer"><input type="checkbox" name="medDayOfWeek" value="wed" /> <span>Mer</span></label>
+                        <label class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 flex items-center space-x-1 cursor-pointer"><input type="checkbox" name="medDayOfWeek" value="thu" /> <span>Jeu</span></label>
+                        <label class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 flex items-center space-x-1 cursor-pointer"><input type="checkbox" name="medDayOfWeek" value="fri" /> <span>Ven</span></label>
+                        <label class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 flex items-center space-x-1 cursor-pointer"><input type="checkbox" name="medDayOfWeek" value="sat" /> <span>Sam</span></label>
+                        <label class="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 flex items-center space-x-1 cursor-pointer"><input type="checkbox" name="medDayOfWeek" value="sun" /> <span>Dim</span></label>
+                    </div>
+                </div>
+
+                <!-- Start / End dates -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+                    <div>
+                        <label for="medStartDate" class="block text-xs font-semibold mb-1">Date de début</label>
+                        <input id="medStartDate" type="date" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                    </div>
+                    <div>
+                        <label for="medEndDate" class="block text-xs font-semibold mb-1">Date de fin (optionnel)</label>
+                        <input id="medEndDate" type="date" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                    </div>
+                </div>
+
+                <!-- PRN limits (visible when prn) -->
+                <div id="prnLimitsGroup" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 hidden">
+                    <div>
+                        <label for="medMaxDailyDoses" class="block text-xs font-semibold mb-1">Max prises / 24h</label>
+                        <input id="medMaxDailyDoses" type="number" min="1" placeholder="ex: 4" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                    </div>
+                    <div>
+                        <label for="medMinIntervalHours" class="block text-xs font-semibold mb-1">Intervalle min (heures)</label>
+                        <input id="medMinIntervalHours" type="number" min="1" step="0.5" placeholder="ex: 4" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                    </div>
+                </div>
+
                 <div>
                     <label for="medInstructions" class="block text-xs font-semibold mb-1">Instructions / Remarques</label>
-                    <input type="text" id="medInstructions" placeholder="ex: Pendant le repas" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm focus:ring-2 focus:ring-emerald-500">
+                    <input type="text" id="medInstructions" placeholder="ex: Pendant le repas" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
                 </div>
                 <div class="flex justify-end space-x-2 pt-2">
-                    <button type="button" id="btnCancelMedForm" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm font-semibold">Annuler</button>
-                    <button type="submit" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700">Enregistrer</button>
+                    <button type="button" id="btnCancelMedForm" class="px-4 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm font-semibold cursor-pointer">Annuler</button>
+                    <button type="submit" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 cursor-pointer">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Changer PIN -->
+    <div id="modalChangePin" role="dialog" aria-modal="true" aria-labelledby="changePinModalTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700">
+            <h2 id="changePinModalTitle" class="text-lg font-bold text-center mb-2">Modifier le code PIN Master</h2>
+            <p class="text-xs text-slate-500 text-center mb-4">Définissez une phrase secrète d’au moins 12 caractères pour rechiffrer le coffre. Sans cette phrase secrète, le coffre ne peut pas être récupéré ; gardez une sauvegarde sûre.</p>
+            
+            <form id="formChangePin" class="space-y-3">
+                <div>
+                    <label for="inputCurrentPin" class="block text-xs font-semibold mb-1">Phrase secrète actuelle</label>
+                    <input type="password" id="inputCurrentPin" required maxlength="64" placeholder="Phrase actuelle" 
+                        class="w-full text-center tracking-widest text-lg font-mono py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div>
+                    <label for="inputNewPin" class="block text-xs font-semibold mb-1">Nouvelle phrase secrète</label>
+                    <input type="password" id="inputNewPin" required minlength="12" maxlength="64" placeholder="Au moins 12 caractères" 
+                        class="w-full text-center tracking-widest text-lg font-mono py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div>
+                    <label for="inputConfirmPin" class="block text-xs font-semibold mb-1">Confirmer la nouvelle phrase secrète</label>
+                    <input type="password" id="inputConfirmPin" required minlength="12" maxlength="64" placeholder="Répétez la phrase secrète" 
+                        class="w-full text-center tracking-widest text-lg font-mono py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div id="changePinError" role="alert" aria-atomic="true" class="text-xs text-rose-500 text-center hidden">Erreur</div>
+                <div class="flex space-x-2 pt-2">
+                    <button type="button" id="btnCancelChangePin" class="flex-1 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm font-semibold cursor-pointer">Annuler</button>
+                    <button type="submit" id="btnSubmitChangePin" class="flex-1 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 cursor-pointer">Enregistrer</button>
                 </div>
             </form>
         </div>
     </div>
 
     <!-- Script Engine Link -->
+    <script src="scheduleEngine.js"></script>
     <script src="app.js"></script>
+    <script src="sw-register.js"></script>
 </body>
 </html>
