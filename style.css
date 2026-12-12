@@ -457,6 +457,20 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 /* --------------------------------------------------------------------------
    12. Specialized Component Overrides
    -------------------------------------------------------------------------- */
+/* Une ligne = une phase du traitement dégressif (dates, heures, libellé, suppression). */
+.med-phase-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+    align-items: end;
+}
+
+@media (min-width: 768px) {
+    .med-phase-row {
+        grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+    }
+}
+
 .med-card {
     min-width: 0;
     transition: all 0.2s ease;
@@ -503,8 +517,16 @@ html.font-zoom-active {
     line-height: 2.25rem;
 }
 
+.med-card > div:first-child {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
 .med-title {
     transition: font-size 0.2s ease;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 /* --------------------------------------------------------------------------
@@ -522,6 +544,7 @@ html.font-zoom-active {
     #modalPin,
     #modalMedForm,
     #modalChangePin,
+    #modalBadge,
     #filterSpecialty,
     #btnOpenAddMed,
     #btnExportJson,
@@ -529,8 +552,9 @@ html.font-zoom-active {
     #btnOpenChangePin,
     #btnPrintPrescription,
     #btnResetAllData,
-    #viewPatient,
+    #v5IdentityPanel,
     #viewHelper,
+    #viewPractitioners,
     button,
     .no-print {
         display: none !important;
@@ -552,11 +576,11 @@ html.font-zoom-active {
         margin: 0 !important;
     }
 
-    #viewDoctor {
+    #viewPatient {
         display: block !important;
     }
 
-    #viewDoctor > div {
+    #viewPatient > div {
         border: none !important;
         box-shadow: none !important;
         padding: 0 !important;
@@ -578,17 +602,70 @@ html.font-zoom-active {
         padding: 0.75rem 1rem !important;
         border-radius: 0.375rem !important;
         box-shadow: none !important;
+        overflow-wrap: anywhere;
     }
 
     .med-title {
         color: #000000 !important;
         font-size: 12pt !important;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+
+    .med-origin {
+        color: #334155 !important;
+        font-size: 9.5pt !important;
     }
 
     .print-signature-box {
         display: block !important;
         margin-top: 3rem;
         page-break-inside: avoid;
+    }
+
+    /* Impression du badge praticien : la fenêtre devient le document. */
+    body.print-badge {
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    body.print-badge > * {
+        display: none !important;
+    }
+
+    body.print-badge #modalBadge {
+        display: flex !important;
+        position: static !important;
+        inset: auto !important;
+        background: #ffffff !important;
+        backdrop-filter: none !important;
+        padding: 0 !important;
+        z-index: auto !important;
+    }
+
+    body.print-badge #modalBadge > div {
+        border: 1px solid #94a3b8 !important;
+        box-shadow: none !important;
+        max-width: 90mm !important;
+        padding: 6mm !important;
+        color: #000000 !important;
+        background: #ffffff !important;
+        page-break-inside: avoid;
+    }
+
+    body.print-badge #modalBadge canvas {
+        max-width: 60mm !important;
+        border: none !important;
+    }
+
+    body.print-badge #modalBadge h2,
+    body.print-badge #modalBadge span,
+    body.print-badge #modalBadge p {
+        color: #000000 !important;
+    }
+
+    body.print-badge #modalBadge > div > div:last-child {
+        display: none !important;
     }
 }
 

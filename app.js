@@ -15,21 +15,25 @@ class CryptoEngine {
     static async deriveKey(pin, salt) {
         const enc = new TextEncoder();
         const pinBuffer = enc.encode(pin);
-        const baseKey = await window.crypto.subtle.importKey(
-            'raw', pinBuffer, { name: 'PBKDF2' }, false, ['deriveKey']
-        );
-        return await window.crypto.subtle.deriveKey(
-            {
-                name: 'PBKDF2',
-                salt: salt,
-                iterations: 600000,
-                hash: 'SHA-256'
-            },
-            baseKey,
-            { name: 'AES-GCM', length: 256 },
-            false,
-            ['encrypt', 'decrypt']
-        );
+        try {
+            const baseKey = await window.crypto.subtle.importKey(
+                'raw', pinBuffer, { name: 'PBKDF2' }, false, ['deriveKey']
+            );
+            return await window.crypto.subtle.deriveKey(
+                {
+                    name: 'PBKDF2',
+                    salt: salt,
+                    iterations: 600000,
+                    hash: 'SHA-256'
+                },
+                baseKey,
+                { name: 'AES-GCM', length: 256 },
+                false,
+                ['encrypt', 'decrypt']
+            );
+        } finally {
+            pinBuffer.fill(0);
+        }
     }
 
     static arrayBufferToBase64(buffer) {
@@ -71,22 +75,36 @@ class CryptoEngine {
     }
 
     static async decryptData(encryptedBundle, derivedKey, aadBytes = null) {
+        if (!encryptedBundle || !encryptedBundle.iv || !encryptedBundle.ciphertext) {
+            throw new Error('Données chiffrées invalides.');
+        }
         const dec = new TextDecoder();
         const iv = typeof encryptedBundle.iv === 'string'
             ? CryptoEngine.base64ToUint8Array(encryptedBundle.iv)
             : new Uint8Array(encryptedBundle.iv);
+        if (iv.byteLength !== 12) {
+            throw new Error('Vecteur d’initialisation invalide.');
+        }
         const ciphertext = typeof encryptedBundle.ciphertext === 'string'
             ? CryptoEngine.base64ToUint8Array(encryptedBundle.ciphertext)
             : new Uint8Array(encryptedBundle.ciphertext);
+        if (ciphertext.byteLength === 0) {
+            throw new Error('Données chiffrées vides.');
+        }
         const algorithm = aadBytes
             ? { name: 'AES-GCM', iv: iv, additionalData: aadBytes }
             : { name: 'AES-GCM', iv: iv };
 
-        const decryptedBuffer = await window.crypto.subtle.decrypt(
-            algorithm,
-            derivedKey,
-            ciphertext
-        );
+        let decryptedBuffer;
+        try {
+            decryptedBuffer = await window.crypto.subtle.decrypt(
+                algorithm,
+                derivedKey,
+                ciphertext
+            );
+        } catch (_) {
+            throw new Error('Code PIN invalide ou échec de déchiffrement');
+        }
 
         return JSON.parse(dec.decode(decryptedBuffer));
     }
@@ -214,17 +232,81 @@ const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_IMPORT_MEDICATIONS = 200;
 const MAX_IMPORT_LOGS = 10000;
 const MAX_TIMES_PER_MED = 24;
+const MAX_TAPER_PHASES = 24;
+const MAX_PERIOD_VALUE = 3650;
+const MAX_PRN_DAILY_DOSES = 100;
+const MAX_PRN_INTERVAL_HOURS = 168;
+const UNLOCK_LOCKOUT_STORAGE_KEY = 'pilulier_unlock_lockout';
 const ALLOWED_FREQUENCIES = new Set([
     'daily', 'once_daily', 'multi_daily', 'every_x_days',
     'weekly', 'weekdays', 'every_x_hours', 'monthly',
     'cyclic', 'tapering', 'prn', 'stat'
 ]);
+const ALLOWED_SPECIALTIES = new Set([
+    'Autres-Généraliste',
+    'Cardiologue',
+    'Neurologue',
+    'Endocrinologue',
+    'Pneumo-Allergo',
+    'Gastrologue'
+]);
+const ALLOWED_BACKUP_KEYS = new Set([
+    'app', 'version', 'exportedAt', 'medications', 'logs', 'archivedMedications', 'practitioners'
+]);
+const MAX_ARCHIVED_MEDICATIONS = 100;
+const MAX_IMPORT_PRACTITIONERS = 50;
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function hasDisallowedControlChars(value) {
+    return typeof value === 'string' && /[\u0000-\u001F\u007F]/.test(value);
+}
+
+function getAuthLockoutState() {
+    let attempts = AppState.failedUnlockAttempts || 0;
+    let blockedUntil = AppState.unlockBlockedUntil || 0;
+    try {
+        const raw = storageGet(UNLOCK_LOCKOUT_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+                if (Number.isInteger(parsed.attempts) && parsed.attempts >= 0) {
+                    attempts = Math.max(attempts, parsed.attempts);
+                }
+                if (Number.isFinite(parsed.blockedUntil) && parsed.blockedUntil >= 0) {
+                    blockedUntil = Math.max(blockedUntil, parsed.blockedUntil);
+                }
+            }
+        }
+    } catch (_) {}
+    AppState.failedUnlockAttempts = attempts;
+    AppState.unlockBlockedUntil = blockedUntil;
+    return { attempts, blockedUntil };
+}
+
+function recordFailedAuthAttempt() {
+    const state = getAuthLockoutState();
+    const attempts = state.attempts + 1;
+    let blockedUntil = state.blockedUntil;
+    if (attempts >= 3) {
+        const backoffMs = Math.min(30000, 2000 * (2 ** (attempts - 3)));
+        blockedUntil = Date.now() + backoffMs;
+    }
+    AppState.failedUnlockAttempts = attempts;
+    AppState.unlockBlockedUntil = blockedUntil;
+    storageSet(UNLOCK_LOCKOUT_STORAGE_KEY, JSON.stringify({ attempts, blockedUntil }));
+}
+
+function resetAuthLockoutState() {
+    AppState.failedUnlockAttempts = 0;
+    AppState.unlockBlockedUntil = 0;
+    try { window.localStorage.removeItem(UNLOCK_LOCKOUT_STORAGE_KEY); } catch (_) {}
+}
 
 /**
  * Core Application State
  */
 const AppState = {
-    currentRole: 'patient', // 'patient' | 'helper' | 'doctor'
+    currentRole: 'patient', // 'patient' | 'helper' | 'practitioners'
     activeKey: null,
     salt: null,
     storageUnavailable: false,
@@ -235,12 +317,28 @@ const AppState = {
     pendingDoseActions: new Set(),
     medications: [],
     logs: [],
+    // Entrées verrouillées retirées du circuit de prises, conservées avec leur motif d'archivage.
+    archivedMedications: [],
+    // Praticiens épinglés (TOFU) : identité vérifiée à partir du badge, jamais la clé privée.
+    practitioners: [],
+    // Session courte ouverte par un badge : les ajouts de la session sont verrouillés.
+    medicationSession: null,
+    // Badge reçu par lien (caméra du téléphone), appliqué après déverrouillage.
+    pendingBadge: null,
+    // V5 : métadonnées du coffre (horloge, liste de révocation).
+    // Cette application ne contient ni clé privée ni licence de praticien :
+    // elles vivent dans l'espace praticien (pro.html), sur l'appareil du praticien.
+    meta: null,
     persistedSnapshot: null,
     pendingTargetRole: null,
     targetEditId: null,
+    // Entrée archivée que la prochaine création remplacera (lien conservé dans l'archive).
+    replacementOf: null,
     lastActivityAt: Date.now(),
     failedUnlockAttempts: 0,
-    unlockBlockedUntil: 0
+    unlockBlockedUntil: 0,
+    vaultEpoch: 0,
+    framedBlocked: false
 };
 
 let visibleHistoryCount = 50;
@@ -267,9 +365,33 @@ const el = {
     printPrescriptionDate: document.getElementById('printPrescriptionDate'),
     viewPatient: document.getElementById('viewPatient'),
     viewHelper: document.getElementById('viewHelper'),
-    viewDoctor: document.getElementById('viewDoctor'),
+    viewPractitioners: document.getElementById('viewPractitioners'),
     patientMedList: document.getElementById('patientMedList'),
-    doctorMedList: document.getElementById('doctorMedList'),
+    medManagerList: document.getElementById('medManagerList'),
+    practitionerList: document.getElementById('practitionerList'),
+    practitionerBadgeInput: document.getElementById('practitionerBadgeInput'),
+    practitionerBadgeError: document.getElementById('practitionerBadgeError'),
+    btnRegisterPractitioner: document.getElementById('btnRegisterPractitioner'),
+    practitionerSessionBanner: document.getElementById('practitionerSessionBanner'),
+    practitionerSessionText: document.getElementById('practitionerSessionText'),
+    btnEndPractitionerSession: document.getElementById('btnEndPractitionerSession'),
+    archivedMedsBox: document.getElementById('archivedMedsBox'),
+    archivedMedList: document.getElementById('archivedMedList'),
+    btnScanBadge: document.getElementById('btnScanBadge'),
+    badgeScanHint: document.getElementById('badgeScanHint'),
+    pendingSignatureList: document.getElementById('pendingSignatureList'),
+    sessionClaimBox: document.getElementById('sessionClaimBox'),
+    sessionClaimCode: document.getElementById('sessionClaimCode'),
+    btnCopyClaimCode: document.getElementById('btnCopyClaimCode'),
+    sessionClaimStatus: document.getElementById('sessionClaimStatus'),
+    sessionApprovalInput: document.getElementById('sessionApprovalInput'),
+    sessionApprovalError: document.getElementById('sessionApprovalError'),
+    sessionApprovalStatus: document.getElementById('sessionApprovalStatus'),
+    btnImportApproval: document.getElementById('btnImportApproval'),
+    modalBadgeScanner: document.getElementById('modalBadgeScanner'),
+    badgeScanVideo: document.getElementById('badgeScanVideo'),
+    badgeScanStatus: document.getElementById('badgeScanStatus'),
+    btnCancelBadgeScan: document.getElementById('btnCancelBadgeScan'),
     helperLogList: document.getElementById('helperLogList'),
     historyRange: document.getElementById('historyRange'),
     btnLoadMoreLogs: document.getElementById('btnLoadMoreLogs'),
@@ -317,8 +439,31 @@ const el = {
     btnResetAllData: document.getElementById('btnResetAllData')
 };
 
+function isEmbeddedInFrame() {
+    try {
+        return window.top !== window.self;
+    } catch (_) {
+        return true;
+    }
+}
+
 // Initialize Application
 document.addEventListener('DOMContentLoaded', () => {
+    if (isEmbeddedInFrame()) {
+        AppState.framedBlocked = true;
+        if (el.lockedVaultBanner) {
+            el.lockedVaultBanner.classList.remove('hidden');
+            el.lockedVaultBanner.setAttribute('role', 'alert');
+            const heading = el.lockedVaultBanner.querySelector('h2, h3');
+            const message = el.lockedVaultBanner.querySelector('p');
+            if (heading) heading.textContent = 'Affichage intégré bloqué par sécurité';
+            if (message) message.textContent = 'Pour protéger vos données de santé contre le détournement de clic, ouvrez Pilulier Maman directement dans son propre onglet.';
+            if (el.btnUnlockVault) el.btnUnlockVault.disabled = true;
+            if (el.cryptoStatus) el.cryptoStatus.disabled = true;
+            if (el.btnSwitchRole) el.btnSwitchRole.disabled = true;
+        }
+        return;
+    }
     try {
         initCryptoSalt();
     } catch (error) {
@@ -343,6 +488,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupStorageSync();
     startIdleMonitor();
     initMedicationTimer();
+    checkRevocations();
 
     // Keep Web Audio context active across user interactions
     const unlockAudio = () => SoundFX.ensureActive();
@@ -365,9 +511,20 @@ function startIdleMonitor() {
     };
 
     window.setInterval(enforceIdleLock, 15000);
+    window.addEventListener('focus', enforceIdleLock);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             enforceIdleLock();
+        }
+    });
+    window.addEventListener('pagehide', () => {
+        if (AppState.isUnlocked) {
+            lockVault();
+        }
+    });
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted && AppState.isUnlocked) {
+            lockVault();
         }
     });
 }
@@ -401,8 +558,10 @@ function setupStorageSync() {
                 const decrypted = await CryptoEngine.decryptData(bundle, AppState.activeKey, aad);
                 AppState.medications = Array.isArray(decrypted.medications) ? decrypted.medications : [];
                 AppState.logs = Array.isArray(decrypted.logs) ? decrypted.logs : [];
+                applyVaultExtras(decrypted);
                 AppState.persistedSnapshot = cloneVaultData();
                 renderAll();
+                checkRevocations();
             } catch (_) {
                 lockVault();
             }
@@ -626,6 +785,10 @@ function closeModal(modalEl) {
     } else if (modalEl === el.modalChangePin) {
         if (el.formChangePin) el.formChangePin.reset();
         if (el.changePinError) el.changePinError.classList.add('hidden');
+    } else if (modalEl === el.modalMedForm) {
+        if (el.formMed) el.formMed.reset();
+        if (el.medId) el.medId.value = '';
+        AppState.targetEditId = null;
     }
     const returnFocus = modalReturnFocus.get(modalEl);
     modalReturnFocus.delete(modalEl);
@@ -674,28 +837,33 @@ function getStoredVaultInfo() {
 }
 
 function validatePassphraseStrength(phrase) {
-    if (typeof phrase !== 'string' || phrase.trim().length === 0 || phrase.length < 12) {
+    if (typeof phrase !== 'string') {
+        throw new Error('Pour créer le coffre, choisissez une phrase secrète d’au moins 12 caractères.');
+    }
+    const trimmed = phrase.trim();
+    if (trimmed.length < 12) {
         throw new Error('Pour créer le coffre, choisissez une phrase secrète d’au moins 12 caractères.');
     }
     if (phrase.length > 128) {
         throw new Error('La phrase secrète ne doit pas dépasser 128 caractères.');
     }
-    const uniqueChars = new Set(phrase).size;
+    const uniqueChars = new Set(trimmed).size;
     let classes = 0;
-    if (/[a-z]/.test(phrase)) classes++;
-    if (/[A-Z]/.test(phrase)) classes++;
-    if (/[0-9]/.test(phrase)) classes++;
-    if (/[^a-zA-Z0-9]/.test(phrase)) classes++;
+    if (/[a-z]/.test(trimmed)) classes++;
+    if (/[A-Z]/.test(trimmed)) classes++;
+    if (/[0-9]/.test(trimmed)) classes++;
+    if (/[^a-zA-Z0-9\s]/.test(trimmed)) classes++;
 
-    const lower = phrase.toLowerCase();
+    const lower = trimmed.toLowerCase();
     const weakSubstrings = ['12345678', 'abcdefgh', 'azertyui', 'qwertyui', 'password', 'motdepasse'];
-    if (uniqueChars < 5 || weakSubstrings.some(w => lower.includes(w)) || (classes < 2 && !(phrase.length >= 16 && uniqueChars >= 6))) {
+    const hasRepeatedRun = /(.)\1{4,}/.test(trimmed) || /^(.{1,4})\1+$/.test(trimmed);
+    if (uniqueChars < 5 || hasRepeatedRun || weakSubstrings.some(w => lower.includes(w)) || (classes < 2 && !(trimmed.length >= 16 && uniqueChars >= 6))) {
         throw new Error('Phrase secrète trop simple : utilisez au moins 12 caractères avec des caractères variés (lettres, chiffres ou symboles).');
     }
 }
 
 function openPinModal(targetRole = AppState.currentRole) {
-    if (AppState.storageUnavailable || !AppState.salt) return;
+    if (AppState.framedBlocked || AppState.storageUnavailable || !AppState.salt) return;
     AppState.pendingTargetRole = targetRole;
     let hasVault = false;
     try {
@@ -728,16 +896,35 @@ function openPinModal(targetRole = AppState.currentRole) {
 }
 
 function lockVault() {
-    // Zero-knowledge security: purge memory and open sensitive dialogs on lock
+    // Zero-knowledge security: purge memory, cancel spoken readouts, and wipe sensitive UI state on lock
+    AppState.vaultEpoch++;
     AppState.activeKey = null;
     AppState.isUnlocked = false;
     AppState.pendingTargetRole = null;
     AppState.targetEditId = null;
     AppState.medications = [];
     AppState.logs = [];
+    AppState.archivedMedications = [];
+    AppState.practitioners = [];
+    AppState.medicationSession = null;
+    AppState.pendingBadge = null;
+    try { closeBadgeScanner(); } catch (_) {}
+    AppState.meta = null;
     AppState.persistedSnapshot = null;
     AppState.alertedDoses.clear();
     AppState.pendingDoseActions.clear();
+    visibleHistoryCount = 50;
+
+    if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+
+    if (el.formMed) el.formMed.reset();
+    if (el.medId) el.medId.value = '';
+    if (el.formChangePin) el.formChangePin.reset();
+    if (el.inputPin) el.inputPin.value = '';
+    if (el.inputPinConfirm) el.inputPinConfirm.value = '';
+    if (el.printPrescriptionDate) el.printPrescriptionDate.textContent = '';
 
     if (el.modalMedForm && !el.modalMedForm.classList.contains('hidden')) closeModal(el.modalMedForm);
     if (el.modalChangePin && !el.modalChangePin.classList.contains('hidden')) closeModal(el.modalChangePin);
@@ -775,7 +962,7 @@ function setupEventListeners() {
 
     // Keep keyboard focus inside the active modal and close only that modal on Escape.
     window.addEventListener('keydown', (e) => {
-        const openModalEl = [el.modalPin, el.modalMedForm, el.modalChangePin]
+        const openModalEl = [el.modalPin, el.modalMedForm, el.modalChangePin, el.modalBadgeScanner]
             .find(modal => modal && !modal.classList.contains('hidden'));
         if (e.key === 'Tab' && openModalEl) {
             const focusable = getModalFocusableElements(openModalEl);
@@ -834,9 +1021,33 @@ function setupEventListeners() {
         };
     }
 
+    [el.inputPin, el.inputPinConfirm].forEach(input => {
+        if (input) {
+            input.addEventListener('input', () => {
+                if (el.pinError) el.pinError.classList.add('hidden');
+            });
+        }
+    });
+    [el.inputCurrentPin, el.inputNewPin, el.inputConfirmPin].forEach(input => {
+        if (input) {
+            input.addEventListener('input', () => {
+                if (el.changePinError) el.changePinError.classList.add('hidden');
+            });
+        }
+    });
+
     if (el.formChangePin) {
         el.formChangePin.onsubmit = async (e) => {
             e.preventDefault();
+            const lockout = getAuthLockoutState();
+            if (Date.now() < lockout.blockedUntil) {
+                const waitSecs = Math.ceil((lockout.blockedUntil - Date.now()) / 1000);
+                if (el.changePinError) {
+                    el.changePinError.textContent = `Trop de tentatives. Réessayez dans ${waitSecs} s.`;
+                    el.changePinError.classList.remove('hidden');
+                }
+                return;
+            }
             const cur = el.inputCurrentPin.value;
             const next = el.inputNewPin.value;
             const conf = el.inputConfirmPin.value;
@@ -872,6 +1083,7 @@ function setupEventListeners() {
 
     if (el.btnPrintPrescription) {
         el.btnPrintPrescription.onclick = () => {
+            if (!AppState.isUnlocked || !AppState.activeKey) return;
             if (el.printPrescriptionDate) {
                 el.printPrescriptionDate.textContent = "Date : " + new Date().toLocaleDateString('fr-FR', {
                     weekday: 'long',
@@ -887,12 +1099,13 @@ function setupEventListeners() {
     if (el.btnExportHistoryCsv) {
         el.btnExportHistoryCsv.onclick = () => exportHistoryCsv();
     }
-    if (el.historyRange) el.historyRange.onchange = () => { visibleHistoryCount = 50; renderHelperView(); };
-    if (el.btnLoadMoreLogs) el.btnLoadMoreLogs.onclick = () => { visibleHistoryCount += 50; renderHelperView(); };
+    if (el.historyRange) el.historyRange.onchange = () => { if (!AppState.isUnlocked) return; visibleHistoryCount = 50; renderHelperView(); };
+    if (el.btnLoadMoreLogs) el.btnLoadMoreLogs.onclick = () => { if (!AppState.isUnlocked) return; visibleHistoryCount += 50; renderHelperView(); };
 
     if (el.btnSwitchRole) {
         el.btnSwitchRole.onclick = () => {
-            const roles = ['patient', 'helper', 'doctor'];
+            if (AppState.framedBlocked) return;
+            const roles = ['patient', 'helper', 'practitioners'];
             const nextRole = roles[(roles.indexOf(AppState.currentRole) + 1) % roles.length];
 
             if (!AppState.isUnlocked) {
@@ -912,6 +1125,7 @@ function setupEventListeners() {
     if (el.formPin) {
         el.formPin.onsubmit = async (e) => {
             e.preventDefault();
+            if (AppState.framedBlocked) return;
             if (AppState.storageUnavailable || !AppState.salt) {
                 if (el.pinError) {
                     el.pinError.textContent = 'Stockage local indisponible ou endommagé. Le coffre n’a pas été modifié.';
@@ -919,8 +1133,9 @@ function setupEventListeners() {
                 }
                 return;
             }
-            if (Date.now() < AppState.unlockBlockedUntil) {
-                const waitSecs = Math.ceil((AppState.unlockBlockedUntil - Date.now()) / 1000);
+            const lockout = getAuthLockoutState();
+            if (Date.now() < lockout.blockedUntil) {
+                const waitSecs = Math.ceil((lockout.blockedUntil - Date.now()) / 1000);
                 if (el.pinError) {
                     el.pinError.textContent = `Trop de tentatives. Réessayez dans ${waitSecs} s.`;
                     el.pinError.classList.remove('hidden');
@@ -929,12 +1144,20 @@ function setupEventListeners() {
             }
 
             const pin = el.inputPin ? el.inputPin.value : '';
-            if (!pin || pin.trim().length === 0) return;
+            if (!pin || pin.trim().length === 0) {
+                if (el.pinError) {
+                    el.pinError.textContent = 'Veuillez saisir votre phrase secrète.';
+                    el.pinError.classList.remove('hidden');
+                }
+                if (el.inputPin) el.inputPin.focus();
+                return;
+            }
 
             const submitBtn = document.getElementById('btnSubmitPin') || el.formPin.querySelector('button[type="submit"]');
             const btnText = el.btnSubmitPinText || document.getElementById('btnSubmitPinText');
             const spinner = document.getElementById('pinSpinner');
             let hasExistingVault = false;
+            const unlockEpoch = AppState.vaultEpoch;
             if (submitBtn) submitBtn.disabled = true;
             if (btnText) btnText.textContent = 'Déchiffrement...';
             if (spinner) spinner.classList.remove('hidden');
@@ -952,25 +1175,32 @@ function setupEventListeners() {
                 }
 
                 const key = await CryptoEngine.deriveKey(pin, AppState.salt);
+                if (AppState.vaultEpoch !== unlockEpoch) return;
 
                 if (encryptedVault) {
                     const parsedBundle = typeof encryptedVault === 'string' ? JSON.parse(encryptedVault) : encryptedVault;
                     const aad = vaultRecord?.version >= 2 ? CryptoEngine.buildVaultAad(vaultRecord.version, AppState.salt) : null;
                     const decrypted = await CryptoEngine.decryptData(parsedBundle, key, aad);
+                    if (AppState.vaultEpoch !== unlockEpoch) return;
                     AppState.medications = Array.isArray(decrypted.medications) ? decrypted.medications : [];
                     AppState.logs = Array.isArray(decrypted.logs) ? decrypted.logs : [];
+                    applyVaultExtras(decrypted);
                     AppState.persistedSnapshot = cloneVaultData();
                 } else {
                     AppState.medications = [];
                     AppState.logs = [];
+                    applyVaultExtras({});
                     if (!await persistVault(key)) throw new Error('Impossible d’enregistrer le nouveau coffre.');
+                    if (AppState.vaultEpoch !== unlockEpoch) return;
                 }
 
-                AppState.failedUnlockAttempts = 0;
-                AppState.unlockBlockedUntil = 0;
+                resetAuthLockoutState();
                 AppState.lastActivityAt = Date.now();
                 AppState.activeKey = key;
                 AppState.isUnlocked = true;
+                await advanceV5Clock();
+                // Contrôle des révocations au déverrouillage (au plus une fois par 30 jours).
+                checkRevocations();
                 if (el.cryptoStatus) {
                     el.cryptoStatus.textContent = "🔓 Déverrouillé";
                     el.cryptoStatus.setAttribute('aria-label', "État du coffre : Déverrouillé. Cliquer pour verrouiller.");
@@ -985,14 +1215,11 @@ function setupEventListeners() {
                     AppState.pendingTargetRole = null;
                 }
                 renderAll();
+                consumePendingBadge();
             } catch (err) {
                 recordDiagnostic('vault_unlock_failed');
                 if (hasExistingVault) {
-                    AppState.failedUnlockAttempts++;
-                    if (AppState.failedUnlockAttempts >= 3) {
-                        const backoffMs = Math.min(30000, 2000 * (2 ** (AppState.failedUnlockAttempts - 3)));
-                        AppState.unlockBlockedUntil = Date.now() + backoffMs;
-                    }
+                    recordFailedAuthAttempt();
                 }
                 if (el.pinError) {
                     el.pinError.textContent = err.message || 'Code secret invalide ou échec de déchiffrement';
@@ -1014,53 +1241,131 @@ function setupEventListeners() {
     }
 
     if (el.filterSpecialty) {
-        el.filterSpecialty.onchange = () => renderDoctorView();
+        el.filterSpecialty.onchange = () => { if (!AppState.isUnlocked) return; renderMedicationManager(); };
     }
+
+    if (el.btnRegisterPractitioner) {
+        el.btnRegisterPractitioner.onclick = () => { registerPractitionerFromBadge(); };
+    }
+
+    if (el.btnEndPractitionerSession) {
+        el.btnEndPractitionerSession.onclick = () => { endPractitionerSession(); };
+    }
+
+    if (el.btnScanBadge) {
+        el.btnScanBadge.onclick = () => { openBadgeScanner(); };
+    }
+
+    if (el.btnCancelBadgeScan) {
+        el.btnCancelBadgeScan.onclick = () => { closeBadgeScanner(); };
+    }
+
+    if (el.btnImportApproval) {
+        el.btnImportApproval.onclick = async () => {
+            if (!AppState.isUnlocked) return;
+            el.btnImportApproval.disabled = true;
+            try {
+                await importSessionApproval(el.sessionApprovalInput ? el.sessionApprovalInput.value : '');
+            } finally {
+                el.btnImportApproval.disabled = false;
+            }
+        };
+    }
+
+    if (el.btnCopyClaimCode) {
+        el.btnCopyClaimCode.onclick = async () => {
+            if (!el.sessionClaimCode || !el.sessionClaimCode.value) return;
+            try {
+                await navigator.clipboard.writeText(el.sessionClaimCode.value);
+                setSessionClaimStatus('Code copié. Ouvrez-le sur l’appareil du praticien.');
+            } catch (_) {
+                el.sessionClaimCode.focus();
+                el.sessionClaimCode.select();
+                setSessionClaimStatus('Copie automatique impossible : le code est sélectionné, copiez-le manuellement.', true);
+            }
+        };
+    }
+
+    updateBadgeScanUi();
+    readBadgeFromLocation();
 }
 
 async function changeMasterPin(currentPin, newPin, confirmPin) {
     if (!AppState.isUnlocked || !AppState.activeKey) {
         throw new Error("L'application doit être déverrouillée.");
     }
+    if (!currentPin || currentPin.trim().length === 0) {
+        throw new Error("Veuillez saisir la phrase secrète actuelle.");
+    }
     validatePassphraseStrength(newPin);
     if (newPin !== confirmPin) {
         throw new Error("Les nouveaux codes PIN ne correspondent pas.");
     }
-
-    // Verify current PIN
-    const testKey = await CryptoEngine.deriveKey(currentPin, AppState.salt);
-    const { vaultRecord, encryptedVault } = getStoredVaultInfo();
-    if (encryptedVault) {
-        try {
-            const bundle = typeof encryptedVault === 'string' ? JSON.parse(encryptedVault) : encryptedVault;
-            const aad = vaultRecord?.version >= 2 ? CryptoEngine.buildVaultAad(vaultRecord.version, AppState.salt) : null;
-            await CryptoEngine.decryptData(bundle, testKey, aad);
-        } catch (_) {
-            throw new Error("Code PIN actuel incorrect.");
-        }
+    if (newPin === currentPin) {
+        throw new Error("La nouvelle phrase secrète doit être différente de l’actuelle.");
     }
 
-    // Generate new salt and key
+    const startEpoch = AppState.vaultEpoch;
+
+    // Verify current PIN against stored ciphertext
+    const testKey = await CryptoEngine.deriveKey(currentPin, AppState.salt);
+    const { vaultRecord, encryptedVault } = getStoredVaultInfo();
+    if (!encryptedVault) {
+        throw new Error("Coffre introuvable dans le stockage local.");
+    }
+    try {
+        const bundle = typeof encryptedVault === 'string' ? JSON.parse(encryptedVault) : encryptedVault;
+        const aad = vaultRecord?.version >= 2 ? CryptoEngine.buildVaultAad(vaultRecord.version, AppState.salt) : null;
+        await CryptoEngine.decryptData(bundle, testKey, aad);
+    } catch (_) {
+        recordFailedAuthAttempt();
+        throw new Error("Code PIN actuel incorrect.");
+    }
+
+    if (AppState.vaultEpoch !== startEpoch || !AppState.isUnlocked) {
+        throw new Error("Le coffre a été verrouillé pendant l’opération.");
+    }
+
+    // Generate new salt and key, persist, and verify round-trip decryption before discarding old key
+    const previousVaultRecord = storageGet('vault_record');
     const newSaltArray = window.crypto.getRandomValues(new Uint8Array(16));
     const newSalt = new Uint8Array(newSaltArray);
     const newKey = await CryptoEngine.deriveKey(newPin, newSalt);
 
+    if (AppState.vaultEpoch !== startEpoch || !AppState.isUnlocked) {
+        throw new Error("Le coffre a été verrouillé pendant l’opération.");
+    }
+
     if (!await persistVault(newKey, newSalt)) {
         throw new Error('Le coffre n’a pas été enregistré. Le code PIN précédent reste actif.');
     }
+
+    try {
+        const savedRecordText = storageGet('vault_record');
+        const savedRecord = savedRecordText ? JSON.parse(savedRecordText) : null;
+        const savedAad = CryptoEngine.buildVaultAad(savedRecord?.version || 2, newSalt);
+        await CryptoEngine.decryptData(savedRecord.encryptedVault, newKey, savedAad);
+    } catch (_) {
+        if (previousVaultRecord) storageSet('vault_record', previousVaultRecord);
+        throw new Error('Échec de vérification après rechiffrement. Le code PIN précédent reste actif.');
+    }
+
+    resetAuthLockoutState();
     AppState.salt = newSalt;
     AppState.activeKey = newKey;
 }
 
 function exportVaultJson() {
     if (!AppState.isUnlocked) return;
-    if (!window.confirm('Cette sauvegarde JSON contient vos médicaments et votre historique en texte lisible. Enregistrez-la uniquement dans un emplacement privé. Continuer ?')) return;
+    if (!window.confirm('Cette sauvegarde JSON contient vos médicaments, votre historique, vos entrées archivées et vos praticiens en texte lisible. Enregistrez-la uniquement dans un emplacement privé. Continuer ?')) return;
     const backupData = {
         app: "Pilulier Maman",
-        version: "2.1",
+        version: "2.2",
         exportedAt: new Date().toISOString(),
         medications: AppState.medications,
-        logs: AppState.logs
+        logs: AppState.logs,
+        archivedMedications: AppState.archivedMedications.slice(0, MAX_ARCHIVED_MEDICATIONS),
+        practitioners: AppState.practitioners
     };
     const jsonStr = JSON.stringify(backupData, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
@@ -1078,13 +1383,22 @@ function isValidIsoDateStr(value) {
         window.ScheduleEngine.toDateKey(window.ScheduleEngine.parseLocalDate(value)) === value;
 }
 
+function safeParseBackupJson(text) {
+    return JSON.parse(text, (key, value) => {
+        if (FORBIDDEN_JSON_KEYS.has(key)) {
+            throw new Error('Clé interdite détectée dans la sauvegarde JSON.');
+        }
+        return value;
+    });
+}
+
 function sanitizeImportedMedication(med) {
     if (!med || typeof med !== 'object' || Array.isArray(med)) return null;
-    if (typeof med.id !== 'string' || !med.id || med.id.length > 80) return null;
-    if (typeof med.name !== 'string' || !med.name.trim() || med.name.length > 120) return null;
-    if (med.dosage !== undefined && (typeof med.dosage !== 'string' || med.dosage.length > 80)) return null;
-    if (med.specialty !== undefined && (typeof med.specialty !== 'string' || med.specialty.length > 80)) return null;
-    if (med.instructions !== undefined && (typeof med.instructions !== 'string' || med.instructions.length > 500)) return null;
+    if (typeof med.id !== 'string' || !med.id.trim() || med.id.length > 80 || hasDisallowedControlChars(med.id)) return null;
+    if (typeof med.name !== 'string' || !med.name.trim() || med.name.length > 120 || hasDisallowedControlChars(med.name)) return null;
+    if (med.dosage !== undefined && (typeof med.dosage !== 'string' || med.dosage.length > 80 || hasDisallowedControlChars(med.dosage))) return null;
+    if (med.specialty !== undefined && (typeof med.specialty !== 'string' || !ALLOWED_SPECIALTIES.has(med.specialty.trim()))) return null;
+    if (med.instructions !== undefined && (typeof med.instructions !== 'string' || med.instructions.length > 500 || hasDisallowedControlChars(med.instructions))) return null;
     if (med.timing !== undefined && (!med.timing || typeof med.timing !== 'object' || Array.isArray(med.timing))) return null;
     if (med.schedule !== undefined && (!med.schedule || typeof med.schedule !== 'object' || Array.isArray(med.schedule))) return null;
 
@@ -1100,7 +1414,7 @@ function sanitizeImportedMedication(med) {
     if (typeof frequency !== 'string' || !ALLOWED_FREQUENCIES.has(frequency)) return null;
 
     const rawPeriod = timing.period ?? schedule.intervalDays ?? schedule.intervalHours;
-    if (rawPeriod !== undefined && (!Number.isFinite(Number(rawPeriod)) || Number(rawPeriod) <= 0 || Number(rawPeriod) > 3650)) return null;
+    if (rawPeriod !== undefined && (!Number.isFinite(Number(rawPeriod)) || Number(rawPeriod) <= 0 || Number(rawPeriod) > MAX_PERIOD_VALUE)) return null;
 
     const times = Array.isArray(timing.timeOfDay) && timing.timeOfDay.length > 0
         ? timing.timeOfDay
@@ -1108,8 +1422,20 @@ function sanitizeImportedMedication(med) {
     if (!Array.isArray(times) || times.length === 0 || times.length > MAX_TIMES_PER_MED) return null;
 
     const isPrn = frequency === 'prn' || Boolean(med.asNeeded);
-    if (!isPrn && times.some(time => typeof time !== 'string' || sanitizeTimeInput(time) !== time)) return null;
-    if (frequency === 'every_x_hours' && times.length !== 1) return null;
+    let cleanTimes;
+    if (isPrn) {
+        cleanTimes = ['Si besoin'];
+    } else {
+        const normalizedTimes = [];
+        for (const time of times) {
+            if (typeof time !== 'string') return null;
+            const sanitized = sanitizeTimeInput(time);
+            if (!sanitized || sanitized !== time) return null;
+            normalizedTimes.push(sanitized);
+        }
+        cleanTimes = [...new Set(normalizedTimes)].sort();
+    }
+    if (frequency === 'every_x_hours' && cleanTimes.length !== 1) return null;
 
     const dayNames = new Set(['sun', 'sunday', 'mon', 'monday', 'tue', 'tuesday', 'wed', 'wednesday', 'thu', 'thursday', 'fri', 'friday', 'sat', 'saturday']);
     let sanitizedDays = [];
@@ -1126,22 +1452,50 @@ function sanitizeImportedMedication(med) {
     const maxDailyRaw = timing.maxDailyDoses ?? schedule.maxDailyDoses;
     const minIntervalRaw = timing.minIntervalHours ?? schedule.minIntervalHours;
     if (isPrn) {
-        if (maxDailyRaw != null && (!Number.isInteger(Number(maxDailyRaw)) || Number(maxDailyRaw) < 1 || Number(maxDailyRaw) > 100)) return null;
-        if (minIntervalRaw != null && (!Number.isFinite(Number(minIntervalRaw)) || Number(minIntervalRaw) <= 0 || Number(minIntervalRaw) > 168)) return null;
+        if (maxDailyRaw != null && (!Number.isInteger(Number(maxDailyRaw)) || Number(maxDailyRaw) < 1 || Number(maxDailyRaw) > MAX_PRN_DAILY_DOSES)) return null;
+        if (minIntervalRaw != null && (!Number.isFinite(Number(minIntervalRaw)) || Number(minIntervalRaw) <= 0 || Number(minIntervalRaw) > MAX_PRN_INTERVAL_HOURS)) return null;
     }
 
     if (schedule.dayOfMonth != null && (!Number.isInteger(Number(schedule.dayOfMonth)) || Number(schedule.dayOfMonth) < 1 || Number(schedule.dayOfMonth) > 31)) return null;
     if (schedule.activeDays != null && (!Number.isInteger(Number(schedule.activeDays)) || Number(schedule.activeDays) < 1 || Number(schedule.activeDays) > 365)) return null;
     if (schedule.restDays != null && (!Number.isInteger(Number(schedule.restDays)) || Number(schedule.restDays) < 0 || Number(schedule.restDays) > 365)) return null;
 
-    const cleanTimes = times.slice();
+    // Phases d'un traitement dégressif : dates valides, ordre chronologique, heures HH:MM.
+    let cleanPhases;
+    if (schedule.phases != null) {
+        if (!Array.isArray(schedule.phases) || schedule.phases.length === 0 || schedule.phases.length > MAX_TAPER_PHASES) return null;
+        cleanPhases = [];
+        for (const phase of schedule.phases) {
+            if (!phase || typeof phase !== 'object' || Array.isArray(phase)) return null;
+            const phaseStart = phase.startDate;
+            const phaseEnd = phase.endDate;
+            if (!isValidIsoDateStr(phaseStart) || !isValidIsoDateStr(phaseEnd)) return null;
+            if (!phaseStart || !phaseEnd || phaseStart > phaseEnd) return null;
+            if (!Array.isArray(phase.times) || phase.times.length === 0 || phase.times.length > MAX_TIMES_PER_MED) return null;
+            const phaseTimes = [];
+            for (const phaseTime of phase.times) {
+                if (typeof phaseTime !== 'string') return null;
+                const cleanTime = sanitizeTimeInput(phaseTime);
+                if (!cleanTime) return null;
+                phaseTimes.push(cleanTime);
+            }
+            if (phase.label != null && (typeof phase.label !== 'string' || phase.label.length > 60 || hasDisallowedControlChars(phase.label))) return null;
+            cleanPhases.push({
+                startDate: phaseStart,
+                endDate: phaseEnd,
+                times: [...new Set(phaseTimes)].sort(),
+                label: phase.label ? phase.label.trim().slice(0, 60) : null
+            });
+        }
+    }
+
     const periodUnit = ['d', 'wk', 'h'].includes(timing.periodUnit) ? timing.periodUnit : (frequency === 'every_x_hours' ? 'h' : frequency === 'weekly' ? 'wk' : 'd');
 
     const cleaned = {
-        id: med.id,
+        id: med.id.trim(),
         name: med.name.trim().slice(0, 120),
         dosage: (med.dosage || '').trim().slice(0, 80),
-        specialty: (med.specialty || 'Autres-Généraliste').trim().slice(0, 80),
+        specialty: (med.specialty ? med.specialty.trim() : 'Autres-Généraliste'),
         instructions: (med.instructions || '').trim().slice(0, 500),
         frequency,
         asNeeded: isPrn,
@@ -1169,8 +1523,23 @@ function sanitizeImportedMedication(med) {
             endDate: endDate || undefined,
             dayOfMonth: schedule.dayOfMonth != null ? Number(schedule.dayOfMonth) : undefined,
             activeDays: schedule.activeDays != null ? Number(schedule.activeDays) : undefined,
-            restDays: schedule.restDays != null ? Number(schedule.restDays) : undefined
+            restDays: schedule.restDays != null ? Number(schedule.restDays) : undefined,
+            phases: cleanPhases
         };
+    }
+
+    // Entrée verrouillée d'un praticien : la sauvegarde garde le verrou et son auteur.
+    // La mention « signé » n'est conservée qu'avec la preuve d'approbation, revérifiée à l'import.
+    if (med.locked) {
+        const attribution = sanitizeAttribution(med.attribution);
+        if (!attribution) return null;
+        cleaned.locked = true;
+        cleaned.source = 'practitioner_session';
+        cleaned.assurance = attribution.assurance;
+        cleaned.attribution = attribution;
+    }
+    if (typeof med.replacesId === 'string' && med.replacesId.trim()) {
+        cleaned.replacesId = med.replacesId.trim().slice(0, 80);
     }
 
     return cleaned;
@@ -1178,21 +1547,22 @@ function sanitizeImportedMedication(med) {
 
 function sanitizeImportedLog(log) {
     if (!log || typeof log !== 'object' || Array.isArray(log)) return null;
-    if (typeof log.id !== 'string' || !log.id || log.id.length > 80) return null;
-    if (typeof log.medId !== 'string' || log.medId.length > 80) return null;
-    if (!['taken', 'missed', 'snoozed'].includes(log.action)) return null;
+    if (typeof log.id !== 'string' || !log.id.trim() || log.id.length > 80 || hasDisallowedControlChars(log.id)) return null;
+    if (typeof log.medId !== 'string' || !log.medId.trim() || log.medId.length > 80 || hasDisallowedControlChars(log.medId)) return null;
+    if (!['taken', 'missed', 'snoozed', 'signed'].includes(log.action)) return null;
     if (typeof log.timestamp !== 'string' || !Number.isFinite(Date.parse(log.timestamp))) return null;
     if (log.dateKey !== undefined && log.dateKey !== null && !isValidIsoDateStr(log.dateKey)) return null;
-    if (log.medName !== undefined && (typeof log.medName !== 'string' || log.medName.length > 120)) return null;
-    if (log.timeSlot !== undefined && log.timeSlot !== null && (typeof log.timeSlot !== 'string' || log.timeSlot.length > 40)) return null;
-    if (log.time !== undefined && log.time !== null && (typeof log.time !== 'string' || log.time.length > 40)) return null;
-    if (log.doseKey !== undefined && log.doseKey !== null && (typeof log.doseKey !== 'string' || log.doseKey.length > 120)) return null;
+    if (log.medName !== undefined && (typeof log.medName !== 'string' || log.medName.length > 120 || hasDisallowedControlChars(log.medName))) return null;
+    const isValidTimeSlot = (slot) => slot === 'Si besoin' || sanitizeTimeInput(slot) === slot;
+    if (log.timeSlot !== undefined && log.timeSlot !== null && (typeof log.timeSlot !== 'string' || log.timeSlot.length > 40 || !isValidTimeSlot(log.timeSlot))) return null;
+    if (log.time !== undefined && log.time !== null && (typeof log.time !== 'string' || log.time.length > 40 || !isValidTimeSlot(log.time))) return null;
+    if (log.doseKey !== undefined && log.doseKey !== null && (typeof log.doseKey !== 'string' || log.doseKey.length > 120 || hasDisallowedControlChars(log.doseKey))) return null;
 
     return {
-        id: log.id,
-        medId: log.medId,
+        id: log.id.trim(),
+        medId: log.medId.trim(),
         doseKey: log.doseKey || null,
-        medName: (log.medName || 'Médicament').slice(0, 120),
+        medName: (log.medName || 'Médicament').trim().slice(0, 120) || 'Médicament',
         timeSlot: log.timeSlot ?? log.time ?? null,
         time: log.time ?? log.timeSlot ?? null,
         action: log.action,
@@ -1201,36 +1571,122 @@ function sanitizeImportedLog(log) {
     };
 }
 
+/**
+ * Revérifie les approbations jointes à une sauvegarde. Une entrée qui ne peut
+ * plus être prouvée reste verrouillée et attribuée, mais repasse « non signée ».
+ */
+async function revalidateImportedSignatures(entries) {
+    const approvals = new Map();
+    entries.forEach(entry => {
+        const att = entry && entry.attribution;
+        if (!att || !att.approval) return;
+        const id = att.approvalId || 'sans-id';
+        if (!approvals.has(id)) approvals.set(id, att.approval);
+    });
+
+    const now = V5Crypto.effectiveNow(AppState.meta);
+    const verified = new Map();
+    for (const [id, approval] of approvals) {
+        try {
+            const verdict = await V5Crypto.verifySessionApproval(approval, {
+                now,
+                revocation: AppState.meta && AppState.meta.revocation
+            });
+            verified.set(id, verdict.ok ? approval : null);
+        } catch (_) {
+            verified.set(id, null);
+        }
+    }
+
+    for (const entry of entries) {
+        const att = entry && entry.attribution;
+        if (!att || att.assurance !== 'signed') continue;
+        const approval = verified.get(att.approvalId || 'sans-id');
+        let keep = false;
+        if (approval) {
+            const item = approval.claim.items.find(i => i.id === entry.id);
+            if (item && item.h === await signedEntryHash(entry)) keep = true;
+        }
+        if (!keep) {
+            att.assurance = 'witnessed_scan';
+            att.signedAt = null;
+            att.approvalId = null;
+            att.approval = null;
+            entry.assurance = 'witnessed_scan';
+        }
+    }
+}
+
 async function importVaultJson(file) {
     if (!AppState.isUnlocked || !file) return;
     try {
+        if (file.name && !file.name.toLowerCase().endsWith('.json')) {
+            alert('Format de fichier invalide : sélectionnez un fichier .json.');
+            return;
+        }
         if (file.size > MAX_IMPORT_FILE_BYTES) {
             alert(`Fichier trop volumineux (max ${Math.round(MAX_IMPORT_FILE_BYTES / (1024 * 1024))} Mo).`);
             return;
         }
         const text = await file.text();
-        const data = JSON.parse(text);
+        const data = safeParseBackupJson(text);
         if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.medications)) {
             alert("Format invalide : données de médicaments introuvables.");
             return;
         }
+        const topKeys = Object.keys(data);
+        if (topKeys.some(key => !ALLOWED_BACKUP_KEYS.has(key))) {
+            alert('Format invalide : propriétés inattendues dans la sauvegarde JSON.');
+            return;
+        }
+        if (data.app !== undefined && data.app !== 'Pilulier Maman') {
+            alert('Format invalide : cette sauvegarde ne provient pas de Pilulier Maman.');
+            return;
+        }
         const rawLogs = Array.isArray(data.logs) ? data.logs : [];
-        if (data.medications.length > MAX_IMPORT_MEDICATIONS || rawLogs.length > MAX_IMPORT_LOGS) {
-            alert(`Sauvegarde trop volumineuse (max ${MAX_IMPORT_MEDICATIONS} médicaments et ${MAX_IMPORT_LOGS} entrées d'historique).`);
+        if (data.logs !== undefined && !Array.isArray(data.logs)) {
+            alert("Format invalide : l'historique des prises doit être une liste.");
+            return;
+        }
+        const rawArchived = Array.isArray(data.archivedMedications) ? data.archivedMedications : [];
+        if (data.archivedMedications !== undefined && !Array.isArray(data.archivedMedications)) {
+            alert("Format invalide : les entrées archivées doivent être une liste.");
+            return;
+        }
+        const rawPractitioners = Array.isArray(data.practitioners) ? data.practitioners : [];
+        if (data.practitioners !== undefined && !Array.isArray(data.practitioners)) {
+            alert('Format invalide : la liste des praticiens doit être une liste.');
+            return;
+        }
+        if (data.medications.length > MAX_IMPORT_MEDICATIONS || rawLogs.length > MAX_IMPORT_LOGS
+            || rawArchived.length > MAX_ARCHIVED_MEDICATIONS || rawPractitioners.length > MAX_IMPORT_PRACTITIONERS) {
+            alert(`Sauvegarde trop volumineuse (max ${MAX_IMPORT_MEDICATIONS} médicaments, ${MAX_IMPORT_LOGS} entrées d'historique, ${MAX_ARCHIVED_MEDICATIONS} archives et ${MAX_IMPORT_PRACTITIONERS} praticiens).`);
             return;
         }
 
         const sanitizedMedications = data.medications.map(sanitizeImportedMedication);
         const sanitizedLogs = rawLogs.map(sanitizeImportedLog);
-        const hasUniqueIds = new Set(sanitizedMedications.filter(Boolean).map(med => med.id)).size === data.medications.length;
+        const sanitizedArchived = rawArchived.map(sanitizeImportedArchived);
+        const sanitizedPractitioners = sanitizePractitioners(rawPractitioners);
+        const hasUniqueMedIds = new Set(sanitizedMedications.filter(Boolean).map(med => med.id)).size === data.medications.length;
+        const hasUniqueLogIds = new Set(sanitizedLogs.filter(Boolean).map(log => log.id)).size === rawLogs.length;
+        const hasUniqueArchivedIds = new Set(sanitizedArchived.filter(Boolean).map(med => med.id)).size === rawArchived.length;
 
-        if (sanitizedMedications.some(m => !m) || sanitizedLogs.some(l => !l) || !hasUniqueIds) {
+        if (sanitizedMedications.some(m => !m) || sanitizedLogs.some(l => !l) || sanitizedArchived.some(m => !m)
+            || !hasUniqueMedIds || !hasUniqueLogIds || !hasUniqueArchivedIds
+            || sanitizedPractitioners.length !== rawPractitioners.length) {
             alert('Format de sauvegarde invalide ou incomplet. Aucune donnée n’a été importée.');
             return;
         }
-        const merge = window.confirm(`Sauvegarde trouvée (${sanitizedMedications.length} médicament(s)).\n\nCliquez sur OK pour fusionner avec vos données actuelles, ou sur Annuler pour les remplacer.`);
+
+        // Une mention « signé » doit rester prouvable : chaque approbation jointe est revérifiée.
+        await revalidateImportedSignatures(sanitizedMedications.concat(sanitizedArchived));
+
+        const merge = window.confirm(`Sauvegarde trouvée (${sanitizedMedications.length} médicament(s), ${sanitizedArchived.length} archive(s)).\n\nCliquez sur OK pour fusionner avec vos données actuelles, ou sur Annuler pour les remplacer.`);
         let nextMedications = cloneVaultData().medications;
         let nextLogs = cloneVaultData().logs;
+        let nextArchived = cloneVaultData().archivedMedications;
+        let nextPractitioners = cloneVaultData().practitioners;
         if (merge) {
             sanitizedMedications.forEach(newM => {
                 const idx = nextMedications.findIndex(m => m.id === newM.id);
@@ -1240,16 +1696,47 @@ async function importVaultJson(file) {
             sanitizedLogs.forEach(newL => {
                 if (!nextLogs.some(l => l.id === newL.id)) nextLogs.push(newL);
             });
+            sanitizedArchived.forEach(newA => {
+                if (!nextArchived.some(a => a.id === newA.id)) nextArchived.push(newA);
+            });
+            sanitizedPractitioners.forEach(newP => {
+                const idx = nextPractitioners.findIndex(p => p.fingerprint === newP.fingerprint);
+                // L'épinglage est TOFU : une autre clé pour la même empreinte ne remplace jamais la locale.
+                if (idx === -1) nextPractitioners.push(newP);
+                else if (nextPractitioners[idx].pubKey === newP.pubKey
+                    && Date.parse(newP.lastSeenAt) > Date.parse(nextPractitioners[idx].lastSeenAt)) {
+                    nextPractitioners[idx] = newP;
+                }
+            });
         } else {
             nextMedications = sanitizedMedications;
             nextLogs = sanitizedLogs;
+            nextArchived = sanitizedArchived;
+            nextPractitioners = sanitizedPractitioners;
         }
-        if (nextMedications.length > MAX_IMPORT_MEDICATIONS || nextLogs.length > MAX_IMPORT_LOGS) {
+        if (nextMedications.length > MAX_IMPORT_MEDICATIONS || nextLogs.length > MAX_IMPORT_LOGS
+            || nextArchived.length > MAX_ARCHIVED_MEDICATIONS || nextPractitioners.length > MAX_IMPORT_PRACTITIONERS) {
             alert('La fusion dépasse la capacité maximale autorisée.');
             return;
         }
+
+        // Une restauration ne peut ni retirer ni réécrire une entrée verrouillée :
+        // les versions verrouillées du coffre reprennent toujours la main.
+        const lockedNow = AppState.medications.filter(m => m.locked);
+        lockedNow.forEach(current => {
+            const idx = nextMedications.findIndex(m => m.id === current.id);
+            if (idx === -1) nextMedications.push(current);
+            else nextMedications[idx] = current;
+        });
+        if (nextMedications.length > MAX_IMPORT_MEDICATIONS) {
+            alert('La fusion dépasse la capacité maximale autorisée.');
+            return;
+        }
+
         AppState.medications = nextMedications;
         AppState.logs = nextLogs;
+        AppState.archivedMedications = nextArchived.slice(0, MAX_ARCHIVED_MEDICATIONS);
+        AppState.practitioners = nextPractitioners;
         if (!await persistVault()) return;
         renderAll();
         alert("Sauvegarde importée avec succès !");
@@ -1275,7 +1762,7 @@ function exportHistoryCsv() {
         return;
     }
     if (!window.confirm('Cet export CSV contient votre historique de prises en texte lisible. Enregistrez-le uniquement dans un emplacement privé. Continuer ?')) return;
-    const header = "Date,Heure,Medicament,Heure_Prevue,Action\n";
+    const header = "Date,Heure,Medicament,Heure_Prevue,Action,Ajoute_par,Signe\n";
     const rows = AppState.logs.map(log => {
         const d = new Date(log.timestamp);
         const dateFallback = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(d) : d.toISOString().split('T')[0];
@@ -1284,7 +1771,20 @@ function exportHistoryCsv() {
         const medName = sanitizeCsvCell(log.medName);
         const timeSlot = sanitizeCsvCell(log.timeSlot || log.time || '');
         const action = sanitizeCsvCell(log.action || '');
-        return `${dateStr},${timeStr},${medName},${timeSlot},${action}`;
+
+        // Auteur et état de signature, retrouvés depuis le médicament ou son archive.
+        const med = AppState.medications.find(m => m.id === log.medId)
+            || AppState.archivedMedications.find(m => m.id === log.medId);
+        const author = sanitizeCsvCell(med && med.attribution ? med.attribution.holder : '');
+        let signedText = '';
+        if (med && med.locked) {
+            const signed = med.assurance === 'signed' || (med.attribution && med.attribution.assurance === 'signed');
+            const stamp = signed && med.attribution && med.attribution.signedAt ? med.attribution.signedAt : null;
+            signedText = signed
+                ? 'Oui' + (stamp && Number.isFinite(Date.parse(stamp)) ? ' le ' + new Date(stamp).toLocaleDateString('fr-FR') : '')
+                : 'Non';
+        }
+        return `${dateStr},${timeStr},${medName},${timeSlot},${action},${author},${sanitizeCsvCell(signedText)}`;
     }).join("\n");
 
     const fileDate = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date()) : new Date().toISOString().split('T')[0];
@@ -1314,8 +1814,12 @@ async function resetAllUserData() {
         localStorage.removeItem('pilulier_diagnostics');
         localStorage.removeItem('encrypted_vault');
         localStorage.removeItem('vault_salt');
+        resetAuthLockoutState();
         AppState.medications = [];
         AppState.logs = [];
+        AppState.archivedMedications = [];
+        AppState.practitioners = [];
+        AppState.medicationSession = null;
         AppState.activeKey = null;
         AppState.persistedSnapshot = null;
         lockVault();
@@ -1331,7 +1835,10 @@ async function persistVault(keyInstance = AppState.activeKey, saltInstance = App
     if (!keyInstance) return false;
     const payload = {
         medications: AppState.medications,
-        logs: AppState.logs
+        logs: AppState.logs,
+        archivedMedications: AppState.archivedMedications,
+        practitioners: AppState.practitioners,
+        meta: AppState.meta
     };
     try {
         const version = 2;
@@ -1362,25 +1869,776 @@ async function persistVault(keyInstance = AppState.activeKey, saltInstance = App
     }
 }
 
-function cloneVaultData(data = { medications: AppState.medications, logs: AppState.logs }) {
+function cloneVaultData(data = {
+    medications: AppState.medications,
+    logs: AppState.logs,
+    archivedMedications: AppState.archivedMedications,
+    practitioners: AppState.practitioners,
+    meta: AppState.meta
+}) {
     return JSON.parse(JSON.stringify(data));
 }
 
+/* ------------------------------------------------------------------ */
+/* V5 : métadonnées du coffre                                           */
+/* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Praticiens et entrées verrouillées                                  */
+/* ------------------------------------------------------------------ */
+
+/** Durée d'une session ouverte par un badge : au-delà, les ajouts redeviennent patient. */
+const PRACTITIONER_SESSION_MS = 20 * 60 * 1000;
+const ROLE_LABELS = { doctor: 'Médecin', pharmacist: 'Pharmacien' };
+
+function normalizeIsoOrNull(value) {
+    return Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+}
+
+/** Nettoie la liste des praticiens épinglés lue depuis le coffre. */
+function sanitizePractitioners(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .filter(p => p && typeof p === 'object' && !Array.isArray(p))
+        .map(p => ({
+            fingerprint: typeof p.fingerprint === 'string' ? p.fingerprint.slice(0, 40) : '',
+            pubKey: typeof p.pubKey === 'string' ? p.pubKey.slice(0, 400) : '',
+            holder: typeof p.holder === 'string' ? p.holder.slice(0, 120) : '',
+            role: p.role === 'pharmacist' ? 'pharmacist' : 'doctor',
+            specialty: typeof p.specialty === 'string' ? p.specialty.slice(0, 60) : '',
+            regNo: typeof p.regNo === 'string' ? p.regNo.slice(0, 40) : '',
+            licenseSerial: typeof p.licenseSerial === 'string' ? p.licenseSerial.slice(0, 40) : '',
+            licenseExpiresAt: normalizeIsoOrNull(p.licenseExpiresAt),
+            attestation: V5Crypto.validateAttestationShape(p.attestation) === null ? p.attestation : null,
+            firstSeenAt: normalizeIsoOrNull(p.firstSeenAt),
+            lastSeenAt: normalizeIsoOrNull(p.lastSeenAt)
+        }))
+        .filter(p => p.fingerprint && p.pubKey);
+}
+
+/**
+ * Champs d'attribution d'une entrée verrouillée, avec la preuve de signature.
+ * La mention « signed » exige l'approbation complète ; elle est revérifiée à l'import.
+ */
+function sanitizeAttribution(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const fingerprint = typeof raw.fingerprint === 'string' ? raw.fingerprint.trim().slice(0, 40) : '';
+    const approval = raw.approval && V5Crypto.validateSessionApproval(raw.approval) === null ? raw.approval : null;
+    const signed = raw.assurance === 'signed' && Boolean(approval);
+    if (!fingerprint && !approval) return null;
+    return {
+        fingerprint,
+        holder: String(raw.holder || '').slice(0, 120),
+        role: raw.role === 'pharmacist' ? 'pharmacist' : 'doctor',
+        specialty: String(raw.specialty || '').slice(0, 60),
+        licenseSerial: String(raw.licenseSerial || '').slice(0, 40),
+        addedAt: normalizeIsoOrNull(raw.addedAt),
+        assurance: signed ? 'signed' : 'witnessed_scan',
+        signedAt: signed ? normalizeIsoOrNull(raw.signedAt) : null,
+        approvalId: signed && typeof raw.approvalId === 'string' ? raw.approvalId.slice(0, 40) : null,
+        approval
+    };
+}
+
+/** Nettoie les entrées archivées : elles gardent leur attribution, leur motif et le lien de remplacement. */
+function sanitizeArchivedMedications(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .filter(med => med && typeof med === 'object' && !Array.isArray(med))
+        .filter(med => typeof med.id === 'string' && med.id.trim() && typeof med.name === 'string')
+        .slice(0, MAX_ARCHIVED_MEDICATIONS)
+        .map(med => {
+            const attribution = sanitizeAttribution(med.attribution);
+            return {
+                ...med,
+                id: med.id.trim().slice(0, 80),
+                name: med.name.trim().slice(0, 120),
+                locked: Boolean(med.locked),
+                archiveReason: typeof med.archiveReason === 'string' ? med.archiveReason.slice(0, 200) : '',
+                archivedAt: normalizeIsoOrNull(med.archivedAt),
+                archivedBy: 'patient',
+                assurance: attribution ? attribution.assurance : undefined,
+                replacedById: typeof med.replacedById === 'string' ? med.replacedById.slice(0, 80) : null,
+                attribution
+            };
+        });
+}
+
+/** Entrée archivée lue depuis une sauvegarde JSON : validation stricte comme un médicament. */
+function sanitizeImportedArchived(med) {
+    const clean = sanitizeImportedMedication(med);
+    if (!clean) return null;
+    return {
+        ...clean,
+        locked: Boolean(med.locked),
+        archiveReason: typeof med.archiveReason === 'string' ? med.archiveReason.slice(0, 200) : '',
+        archivedAt: normalizeIsoOrNull(med.archivedAt),
+        archivedBy: 'patient',
+        replacedById: typeof med.replacedById === 'string' ? med.replacedById.trim().slice(0, 80) : null
+    };
+}
+
+/** Session praticien en cours, ou null si absente ou expirée. */
+function getActivePractitionerSession() {
+    const session = AppState.medicationSession;
+    if (!session) return null;
+    if (!Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now()) {
+        AppState.medicationSession = null;
+        return null;
+    }
+    return session;
+}
+
+function setPractitionerBadgeError(message) {
+    const box = el.practitionerBadgeError;
+    if (!box) return;
+    if (!message) {
+        box.textContent = '';
+        box.classList.add('hidden');
+        return;
+    }
+    box.textContent = message;
+    box.classList.remove('hidden');
+}
+
+function fingerprintShort(fingerprint) {
+    if (typeof fingerprint !== 'string' || fingerprint.length < 8) return '—';
+    try {
+        const bytes = V5Crypto.bytesFromB64u(fingerprint);
+        const hex = Array.from(bytes.slice(0, 8)).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+        return (hex.match(/.{1,4}/g) || []).join(' ');
+    } catch (_) {
+        return fingerprint.slice(0, 16);
+    }
+}
+
+/**
+ * Enregistre un praticien à partir du code de son badge (PM5B.).
+ * Vérification hors ligne : signature racine, empreinte, échéance, révocation connue.
+ * L'empreinte est épinglée (TOFU) ; une autre clé pour la même empreinte est refusée.
+ * Ouvre une session courte pendant laquelle les ajouts sont verrouillés.
+ */
+async function registerPractitionerFromBadge() {
+    if (!AppState.isUnlocked) return;
+    setPractitionerBadgeError('');
+
+    const raw = el.practitionerBadgeInput ? el.practitionerBadgeInput.value : '';
+    const attestation = V5Crypto.decodeBadge(extractBadgePayload(raw));
+    if (!attestation) {
+        setPractitionerBadgeError('Code illisible : collez le code complet du badge (il commence par PM5B.).');
+        return;
+    }
+
+    const verdict = await V5Crypto.verifyAttestation(attestation, { now: V5Crypto.effectiveNow(AppState.meta) });
+    if (!verdict.ok) {
+        setPractitionerBadgeError('Badge refusé : ' + V5Crypto.verifyReasonLabel(verdict.reason) + '.');
+        return;
+    }
+
+    const revoked = V5Crypto.isRevoked(AppState.meta && AppState.meta.revocation, attestation.fingerprint);
+    if (revoked) {
+        setPractitionerBadgeError('Badge refusé : praticien révoqué (' + V5Crypto.reasonLabel(revoked.reason) + ').');
+        return;
+    }
+
+    const existing = AppState.practitioners.find(p => p.fingerprint === attestation.fingerprint);
+    if (existing && existing.pubKey !== attestation.pubKey) {
+        setPractitionerBadgeError('Refusé : cette empreinte est déjà enregistrée avec une autre clé.');
+        return;
+    }
+
+    const stamp = new Date().toISOString();
+    const record = {
+        fingerprint: attestation.fingerprint,
+        pubKey: attestation.pubKey,
+        holder: attestation.holder,
+        role: attestation.role,
+        specialty: typeof attestation.specialty === 'string' ? attestation.specialty : '',
+        regNo: typeof attestation.regNo === 'string' ? attestation.regNo : '',
+        licenseSerial: attestation.serial,
+        licenseExpiresAt: attestation.expiresAt,
+        attestation,
+        firstSeenAt: existing ? existing.firstSeenAt : stamp,
+        lastSeenAt: stamp
+    };
+
+    if (existing) {
+        Object.assign(existing, record);
+    } else {
+        if (AppState.practitioners.length >= MAX_IMPORT_PRACTITIONERS) {
+            setPractitionerBadgeError(`Liste pleine (${MAX_IMPORT_PRACTITIONERS} praticiens). Oubliez un praticien avant d’en ajouter un autre.`);
+            return;
+        }
+        AppState.practitioners.push(record);
+    }
+
+    AppState.medicationSession = {
+        fingerprint: record.fingerprint,
+        holder: record.holder,
+        role: record.role,
+        specialty: record.specialty,
+        licenseSerial: record.licenseSerial,
+        expiresAt: Date.now() + PRACTITIONER_SESSION_MS
+    };
+
+    if (el.practitionerBadgeInput) el.practitionerBadgeInput.value = '';
+    if (!await persistVault()) return;
+    renderAll();
+    alert(`Praticien vérifié : ${record.holder} (${ROLE_LABELS[record.role] || 'praticien'}).\n\n` +
+        `Session ouverte ${Math.round(PRACTITIONER_SESSION_MS / 60000)} minutes : les médicaments ajoutés pendant ce délai seront verrouillés.`);
+}
+
+function endPractitionerSession() {
+    AppState.medicationSession = null;
+    renderAll();
+}
+
+/* ------------------------------------------------------------------ */
+/* Signature des entrées d'une session praticien                      */
+/* ------------------------------------------------------------------ */
+
+const MAX_SESSION_CODE_LEN = 200000;
+
+function setSessionApprovalError(message) {
+    const box = el.sessionApprovalError;
+    if (!box) return;
+    if (!message) {
+        box.textContent = '';
+        box.classList.add('hidden');
+        return;
+    }
+    box.textContent = message;
+    box.classList.remove('hidden');
+}
+
+function setSessionClaimStatus(message, isError) {
+    const box = el.sessionClaimStatus;
+    if (!box) return;
+    if (!message) {
+        box.textContent = '';
+        box.classList.add('hidden');
+        return;
+    }
+    box.textContent = message;
+    box.className = isError
+        ? 'text-xs text-rose-600 dark:text-rose-400 mt-1'
+        : 'text-xs text-emerald-700 dark:text-emerald-300 mt-1';
+    box.classList.remove('hidden');
+}
+
+/** Champs couverts par la signature : tout changement les invalide. */
+function signedEntrySnapshot(med) {
+    return {
+        id: med.id,
+        name: med.name,
+        dosage: med.dosage || '',
+        specialty: med.specialty || '',
+        instructions: med.instructions || '',
+        frequency: med.frequency || '',
+        asNeeded: Boolean(med.asNeeded),
+        times: Array.isArray(med.times) ? med.times : [],
+        time: med.time || '',
+        timing: med.timing || {},
+        schedule: med.schedule || {}
+    };
+}
+
+async function signedEntryHash(med) {
+    const bytes = new TextEncoder().encode(V5Crypto.canonicalJson(signedEntrySnapshot(med)));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return V5Crypto.b64uFromBytes(new Uint8Array(digest).slice(0, 12));
+}
+
+/** Entrées verrouillées d'un praticien qui attendent encore sa signature. */
+function pendingSignatureEntries(fingerprint) {
+    return AppState.medications.filter(med =>
+        med.locked &&
+        med.assurance !== 'signed' &&
+        med.attribution &&
+        med.attribution.fingerprint === fingerprint
+    );
+}
+
+/** Construit une demande de signature (PM5C.) pour un praticien épinglé. */
+async function buildSessionClaim(fingerprint) {
+    const practitioner = AppState.practitioners.find(p => p.fingerprint === fingerprint);
+    if (!practitioner) return null;
+    const entries = pendingSignatureEntries(fingerprint);
+    if (entries.length === 0) return null;
+
+    const items = [];
+    for (const med of entries) {
+        const times = Array.isArray(med.times) && med.times.length > 0
+            ? med.times.join(' / ')
+            : (med.asNeeded || med.frequency === 'prn' ? 'Si besoin' : (med.time || ''));
+        items.push({
+            id: med.id,
+            name: med.name,
+            dosage: med.dosage || '',
+            times,
+            h: await signedEntryHash(med)
+        });
+    }
+
+    return {
+        v: 1,
+        typ: 'v5-session-claim',
+        fingerprint,
+        createdAt: new Date().toISOString(),
+        items
+    };
+}
+
+/** Affiche le code à faire signer par le praticien sur son propre appareil. */
+async function requestEntrySignature(fingerprint) {
+    if (!AppState.isUnlocked) return;
+    setSessionApprovalError('');
+    const claim = await buildSessionClaim(fingerprint);
+    if (!claim) {
+        setSessionClaimStatus('Aucune entrée en attente pour ce praticien.', true);
+        return;
+    }
+    const code = V5Crypto.encodeSessionClaim(claim);
+    if (el.sessionClaimBox) el.sessionClaimBox.classList.remove('hidden');
+    if (el.sessionClaimCode) {
+        el.sessionClaimCode.value = code;
+        el.sessionClaimCode.focus();
+        el.sessionClaimCode.select();
+    }
+    setSessionClaimStatus(`Code prêt : ${claim.items.length} entrée(s). Faites-le signer par le praticien, puis collez le code PM5A. ci-dessous.`);
+}
+
+/**
+ * Importe l'approbation signée (PM5A.) et marque les entrées correspondantes
+ * comme signées. Chaque entrée doit exister et correspondre à son empreinte.
+ */
+async function importSessionApproval(rawText) {
+    if (!AppState.isUnlocked) return false;
+    setSessionApprovalError('');
+
+    const raw = typeof rawText === 'string' ? rawText.trim() : '';
+    const code = raw.startsWith('{') ? (() => {
+        try {
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed.code === 'string' ? parsed.code.trim() : raw;
+        } catch (_) {
+            return raw;
+        }
+    })() : raw;
+
+    if (!code) {
+        setSessionApprovalError('Collez le code d’approbation reçu du praticien (il commence par PM5A.).');
+        return false;
+    }
+    if (code.length > MAX_SESSION_CODE_LEN) {
+        setSessionApprovalError('Code trop volumineux : ce n’est pas une approbation.');
+        return false;
+    }
+
+    const approval = V5Crypto.decodeSessionCode(code, V5Crypto.SESSION_APPROVAL_PREFIX);
+    if (!approval) {
+        setSessionApprovalError('Approbation illisible : le code est incomplet ou modifié.');
+        return false;
+    }
+
+    const verdict = await V5Crypto.verifySessionApproval(approval, {
+        now: V5Crypto.effectiveNow(AppState.meta),
+        revocation: AppState.meta && AppState.meta.revocation
+    });
+    if (!verdict.ok) {
+        setSessionApprovalError('Approbation refusée : ' + V5Crypto.verifyReasonLabel(verdict.reason) + '.');
+        return false;
+    }
+
+    const clinician = approval.clinician;
+    const practitioner = AppState.practitioners.find(p => p.fingerprint === clinician.fingerprint);
+    if (!practitioner) {
+        setSessionApprovalError('Refusé : ce praticien n’est pas enregistré sur cet appareil.');
+        return false;
+    }
+    if (practitioner.pubKey !== clinician.pubKey) {
+        setSessionApprovalError('Refusé : cette empreinte est déjà enregistrée avec une autre clé.');
+        return false;
+    }
+
+    const targets = [];
+    for (const item of approval.claim.items) {
+        const med = AppState.medications.find(m => m.id === item.id);
+        if (!med || !med.attribution || med.attribution.fingerprint !== clinician.fingerprint) {
+            setSessionApprovalError('Refusé : une entrée de la demande n’existe plus sur cet appareil.');
+            return false;
+        }
+        const hash = await signedEntryHash(med);
+        if (hash !== item.h) {
+            setSessionApprovalError(`Refusé : « ${med.name} » a changé depuis la demande de signature.`);
+            return false;
+        }
+        targets.push(med);
+    }
+
+    const codeDigest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+    const approvalId = V5Crypto.b64uFromBytes(new Uint8Array(codeDigest).slice(0, 12));
+
+    let applied = 0;
+    let proofStored = false;
+    const newlySigned = [];
+    targets.forEach(med => {
+        if (med.assurance === 'signed') return;
+        newlySigned.push(med);
+        med.assurance = 'signed';
+        med.attribution.assurance = 'signed';
+        med.attribution.signedAt = approval.issuedAt;
+        if (approvalId) med.attribution.approvalId = approvalId;
+        // La preuve complète est gardée une seule fois pour la sauvegarde JSON :
+        // elle permet de revérifier la signature après une restauration.
+        if (!proofStored) {
+            med.attribution.approval = approval;
+            proofStored = true;
+        }
+        applied++;
+    });
+
+    if (applied === 0) {
+        setSessionApprovalError('Ces entrées sont déjà signées.');
+        return false;
+    }
+
+    // Une ligne d'historique par entrée signée : un lecteur voit quand la preuve est arrivée.
+    const signedAt = new Date().toISOString();
+    const signedDateKey = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date()) : signedAt.split('T')[0];
+    if (AppState.logs.length + newlySigned.length > MAX_IMPORT_LOGS) {
+        AppState.logs = AppState.logs.slice(-Math.max(0, MAX_IMPORT_LOGS - newlySigned.length));
+    }
+    newlySigned.forEach(med => {
+        AppState.logs.push({
+            id: crypto.randomUUID(),
+            medId: med.id,
+            doseKey: null,
+            medName: med.name,
+            timeSlot: null,
+            time: null,
+            action: 'signed',
+            dateKey: signedDateKey,
+            timestamp: signedAt
+        });
+    });
+
+    practitioner.lastSeenAt = new Date().toISOString();
+    if (!await persistVault()) return false;
+    if (el.sessionApprovalInput) el.sessionApprovalInput.value = '';
+    if (el.sessionClaimBox) el.sessionClaimBox.classList.add('hidden');
+    setSessionClaimStatus('');
+    renderAll();
+
+    if (el.sessionApprovalStatus) {
+        el.sessionApprovalStatus.textContent = `Signature vérifiée : ${applied} entrée(s) signée(s) par ${clinician.holder}.`;
+        el.sessionApprovalStatus.classList.remove('hidden');
+    }
+    return true;
+}
+
+/** Liste des praticiens avec le nombre d'entrées en attente de signature. */
+function renderPendingSignatures() {
+    if (!el.pendingSignatureList) return;
+    el.pendingSignatureList.textContent = '';
+
+    if (!AppState.isUnlocked) {
+        const msg = document.createElement('p');
+        msg.className = 'text-slate-400 text-sm';
+        msg.textContent = 'Déverrouillez l’application pour signer les ajouts.';
+        el.pendingSignatureList.appendChild(msg);
+        return;
+    }
+
+    let total = 0;
+    AppState.practitioners.forEach(practitioner => {
+        const count = pendingSignatureEntries(practitioner.fingerprint).length;
+        if (count === 0) return;
+        total += count;
+
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800';
+
+        const text = document.createElement('span');
+        text.className = 'text-xs font-semibold';
+        text.textContent = `${practitioner.holder} — ${count} entrée(s) en attente de signature`;
+        row.appendChild(text);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'px-2.5 py-1 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-800 cursor-pointer';
+        btn.textContent = 'Demander la signature';
+        btn.onclick = () => requestEntrySignature(practitioner.fingerprint);
+        row.appendChild(btn);
+
+        el.pendingSignatureList.appendChild(row);
+    });
+
+    if (total === 0) {
+        const msg = document.createElement('p');
+        msg.className = 'text-slate-400 text-sm';
+        msg.textContent = 'Aucune entrée n’attend de signature.';
+        el.pendingSignatureList.appendChild(msg);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Scan du badge par la caméra                                        */
+/* ------------------------------------------------------------------ */
+
+let badgeScanner = null; // { stream, detector, timer }
+const PENDING_BADGE_KEY = 'pending_badge_code';
+
+/** Accepte le code brut (PM5B.) ou le lien de badge (#badge=PM5B.). */
+function extractBadgePayload(text) {
+    if (typeof text !== 'string') return '';
+    const trimmed = text.trim();
+    const marker = 'badge=';
+    const index = trimmed.indexOf(marker);
+    if (index === -1) return trimmed;
+    let value = trimmed.slice(index + marker.length);
+    const amp = value.indexOf('&');
+    if (amp !== -1) value = value.slice(0, amp);
+    try {
+        return decodeURIComponent(value);
+    } catch (_) {
+        return value;
+    }
+}
+
+function isBadgeCameraSupported() {
+    return typeof window.BarcodeDetector === 'function' &&
+        !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
+}
+
+function updateBadgeScanUi() {
+    const supported = isBadgeCameraSupported();
+    if (el.btnScanBadge) el.btnScanBadge.classList.toggle('hidden', !supported);
+    if (el.badgeScanHint) el.badgeScanHint.classList.toggle('hidden', supported);
+}
+
+function setBadgeScanStatus(text) {
+    if (el.badgeScanStatus) el.badgeScanStatus.textContent = text;
+}
+
+function closeBadgeScanner() {
+    if (badgeScanner) {
+        if (badgeScanner.timer) window.clearTimeout(badgeScanner.timer);
+        try {
+            badgeScanner.stream.getTracks().forEach(track => track.stop());
+        } catch (_) {}
+        badgeScanner = null;
+    }
+    if (el.badgeScanVideo) {
+        try { el.badgeScanVideo.pause(); } catch (_) {}
+        el.badgeScanVideo.srcObject = null;
+    }
+    if (el.modalBadgeScanner) closeModal(el.modalBadgeScanner);
+}
+
+async function openBadgeScanner() {
+    if (!AppState.isUnlocked || !isBadgeCameraSupported() || !el.modalBadgeScanner) return;
+    setPractitionerBadgeError('');
+    openModal(el.modalBadgeScanner);
+    setBadgeScanStatus('Ouverture de la caméra…');
+
+    try {
+        const formats = await window.BarcodeDetector.getSupportedFormats();
+        if (!Array.isArray(formats) || !formats.includes('qr_code')) throw new Error('qr_unsupported');
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+        });
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        badgeScanner = { stream, detector, timer: 0 };
+        el.badgeScanVideo.srcObject = stream;
+        await el.badgeScanVideo.play().catch(() => {});
+        setBadgeScanStatus('Placez le QR du badge dans le cadre.');
+        scanBadgeFrame();
+    } catch (err) {
+        closeBadgeScanner();
+        recordDiagnostic('v5_badge_camera_unavailable');
+        setPractitionerBadgeError('Caméra indisponible sur cet appareil. Collez le code du badge ou scannez-le avec l’appareil photo du téléphone.');
+    }
+}
+
+async function scanBadgeFrame() {
+    if (!badgeScanner) return;
+    const video = el.badgeScanVideo;
+    if (!video || video.readyState < 2) {
+        badgeScanner.timer = window.setTimeout(scanBadgeFrame, 250);
+        return;
+    }
+
+    try {
+        const codes = await badgeScanner.detector.detect(video);
+        const found = Array.isArray(codes)
+            ? codes.find(code => code && typeof code.rawValue === 'string' && code.rawValue)
+            : null;
+        if (found) {
+            const value = found.rawValue;
+            closeBadgeScanner();
+            if (el.practitionerBadgeInput) el.practitionerBadgeInput.value = value;
+            await registerPractitionerFromBadge();
+            return;
+        }
+    } catch (_) {
+        // Image illisible : on réessaie sur l'image suivante.
+    }
+    if (badgeScanner) badgeScanner.timer = window.setTimeout(scanBadgeFrame, 250);
+}
+
+/** Lit un badge reçu par lien (#badge=…), puis nettoie l'URL. */
+function readBadgeFromLocation() {
+    const hash = typeof window.location.hash === 'string' ? window.location.hash : '';
+    if (!hash.includes('badge=')) return;
+    const value = extractBadgePayload(hash);
+    if (!value) return;
+
+    AppState.pendingBadge = value;
+    try { sessionStorage.setItem(PENDING_BADGE_KEY, value); } catch (_) {}
+    try {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch (_) {}
+}
+
+/** Applique un badge reçu par lien une fois le coffre déverrouillé. */
+async function consumePendingBadge() {
+    if (!AppState.isUnlocked) return;
+    let value = AppState.pendingBadge;
+    if (!value) {
+        try { value = sessionStorage.getItem(PENDING_BADGE_KEY); } catch (_) { value = null; }
+    }
+    if (!value) return;
+
+    AppState.pendingBadge = null;
+    try { sessionStorage.removeItem(PENDING_BADGE_KEY); } catch (_) {}
+    if (el.practitionerBadgeInput) el.practitionerBadgeInput.value = value;
+    await registerPractitionerFromBadge();
+    switchRole('practitioners');
+}
+
+/** Archive une entrée verrouillée au lieu de la supprimer, avec un motif obligatoire. */
+async function archiveMedication(medId) {
+    if (!AppState.isUnlocked) return;
+    const med = AppState.medications.find(m => m.id === medId);
+    if (!med) return;
+
+    if (AppState.archivedMedications.length >= MAX_ARCHIVED_MEDICATIONS) {
+        alert(`Archive pleine (${MAX_ARCHIVED_MEDICATIONS} entrées). Aucune donnée n’a été modifiée.`);
+        return;
+    }
+
+    const reason = window.prompt(`Archiver « ${med.name} » ?\n\nIndiquez le motif (obligatoire, conservé avec l’entrée).`, '');
+    if (reason === null) return;
+    const motif = reason.trim().slice(0, 200);
+    if (motif.length < 3) {
+        alert('Motif trop court : précisez au moins quelques mots.');
+        return;
+    }
+
+    AppState.medications = AppState.medications.filter(m => m.id !== medId);
+    AppState.archivedMedications.unshift({
+        ...med,
+        archivedAt: new Date().toISOString(),
+        archivedBy: 'patient',
+        archiveReason: motif
+    });
+
+    if (!await persistVault()) return;
+    renderAll();
+}
+
+/** Charge les données V5 depuis un coffre déchiffré (tolère un coffre antérieur à V5). */
+function applyVaultExtras(decrypted) {
+    const data = decrypted && typeof decrypted === 'object' ? decrypted : {};
+    // Une identité praticien d'une version transitoire reste dans un ancien coffre :
+    // elle n'est ni lue ni utilisée ici, et disparaît à la prochaine écriture.
+    AppState.archivedMedications = sanitizeArchivedMedications(data.archivedMedications);
+    AppState.practitioners = sanitizePractitioners(data.practitioners);
+    AppState.medicationSession = null;
+    AppState.meta = V5Crypto.normalizeMeta(data.meta);
+}
+
+/**
+ * Anti-recul d'horloge : le point temporel le plus avancé observé est mémorisé
+ * dans le coffre. Écrit au maximum une fois par heure pour épargner le stockage.
+ */
+async function advanceV5Clock() {
+    if (!AppState.meta) AppState.meta = V5Crypto.emptyMeta();
+    const previous = Number.isFinite(Date.parse(AppState.meta.lastSeenAt)) ? Date.parse(AppState.meta.lastSeenAt) : 0;
+    const next = V5Crypto.advanceClock(AppState.meta);
+    if (next - previous >= 60 * 60 * 1000) {
+        await persistVault();
+    }
+}
+
+const REVOCATION_MIN_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
+const REVOCATION_RETRY_INTERVAL_MS = 24 * 60 * 60 * 1000;
+let revocationInFlight = false;
+
+/**
+ * Met à jour la liste de révocation (GET anonyme d'un fichier statique).
+ * Un contrôle réussi vaut 30 jours ; un échec retente au plus une fois par 24 h.
+ * La vérification hors ligne reste valable sans réseau.
+ */
+async function checkRevocations(manual = false) {
+    if (!AppState.isUnlocked) return;
+    if (!AppState.meta) AppState.meta = V5Crypto.emptyMeta();
+    const meta = AppState.meta;
+    const lastCheck = Date.parse(meta.lastRevocationCheck) || 0;
+    const lastAttempt = Date.parse(meta.lastRevocationAttempt) || 0;
+    const now = Date.now();
+
+    if (!manual && lastCheck && now - lastCheck < REVOCATION_MIN_INTERVAL_MS) return;
+    if (!manual && !lastCheck && lastAttempt && now - lastAttempt < REVOCATION_RETRY_INTERVAL_MS) return;
+    if (!navigator.onLine || revocationInFlight) return;
+    revocationInFlight = true;
+
+    try {
+        const response = await fetch(V5Crypto.REVOCATION_URL, { cache: 'no-store', credentials: 'omit' });
+        if (!response.ok) throw new Error('http_' + response.status);
+        const list = await response.json();
+        const previousSerial = meta.revocation && Number.isInteger(meta.revocation.serial) ? meta.revocation.serial : 0;
+        const result = await V5Crypto.verifyRevocationList(list, previousSerial);
+        if (!result.ok && result.reason !== 'stale') throw new Error(result.reason);
+
+        const stamp = new Date().toISOString();
+        AppState.meta = result.ok
+            ? { ...meta, revocation: list, lastRevocationCheck: stamp, lastRevocationAttempt: stamp }
+            : { ...meta, lastRevocationCheck: stamp, lastRevocationAttempt: stamp };
+        await persistVault();
+    } catch (_) {
+        // Échec ouvert : le cache existant reste utilisé.
+        recordDiagnostic('v5_revocation_unavailable');
+        AppState.meta = { ...meta, lastRevocationAttempt: new Date().toISOString() };
+        await persistVault();
+    } finally {
+        revocationInFlight = false;
+    }
+}
+
+/**
+ * Bascule entre les vues : patient, aidant, praticiens.
+ * Ce n'est plus un changement de rôle : aucune vue n'accorde de privilège,
+ * et une entrée ajoutée par un praticien sera verrouillée par sa signature.
+ */
 function switchRole(targetRole) {
-    AppState.currentRole = targetRole;
+    const safeRole = AppState.isUnlocked ? targetRole : 'patient';
+    AppState.currentRole = safeRole;
     if (el.viewPatient) el.viewPatient.classList.add('hidden');
     if (el.viewHelper) el.viewHelper.classList.add('hidden');
-    if (el.viewDoctor) el.viewDoctor.classList.add('hidden');
+    if (el.viewPractitioners) el.viewPractitioners.classList.add('hidden');
 
-    if (targetRole === 'patient') {
-        if (el.roleBadge) el.roleBadge.textContent = "Mode Patient";
-        if (el.viewPatient) el.viewPatient.classList.remove('hidden');
-    } else if (targetRole === 'helper') {
-        if (el.roleBadge) el.roleBadge.textContent = "Mode Aidant";
+    if (safeRole === 'helper') {
+        if (el.roleBadge) el.roleBadge.textContent = "Aidant";
         if (el.viewHelper) el.viewHelper.classList.remove('hidden');
-    } else if (targetRole === 'doctor') {
-        if (el.roleBadge) el.roleBadge.textContent = "Mode Médecin";
-        if (el.viewDoctor) el.viewDoctor.classList.remove('hidden');
+    } else if (safeRole === 'practitioners') {
+        if (el.roleBadge) el.roleBadge.textContent = "Praticiens";
+        if (el.viewPractitioners) el.viewPractitioners.classList.remove('hidden');
+    } else {
+        if (el.roleBadge) el.roleBadge.textContent = "Patient";
+        if (el.viewPatient) el.viewPatient.classList.remove('hidden');
     }
     renderAll();
 }
@@ -1389,7 +2647,11 @@ function renderAll() {
     updateDateDisplay();
     renderPatientView();
     renderHelperView();
-    renderDoctorView();
+    renderMedicationManager();
+    renderPractitionerView();
+    renderPractitionerSession();
+    renderPendingSignatures();
+    renderArchivedMedications();
 }
 
 function renderPatientView() {
@@ -1499,6 +2761,21 @@ function renderPatientView() {
 
             left.appendChild(titleContainer);
             left.appendChild(details);
+
+            // Auteur et signature visibles à l'écran et sur l'ordonnance imprimée.
+            if (med.locked && med.attribution) {
+                const signed = med.assurance === 'signed' || med.attribution.assurance === 'signed';
+                const stampSource = signed && med.attribution.signedAt ? med.attribution.signedAt : med.attribution.addedAt;
+                const stampText = stampSource && Number.isFinite(Date.parse(stampSource))
+                    ? new Date(stampSource).toLocaleDateString('fr-FR')
+                    : 'date inconnue';
+                const origin = document.createElement('p');
+                origin.className = 'med-origin text-[11px] text-slate-500 dark:text-slate-400 mt-1';
+                origin.textContent = signed
+                    ? `✍️ Signé par ${med.attribution.holder || 'un praticien'} le ${stampText}`
+                    : `Ajouté par ${med.attribution.holder || 'un praticien'} le ${stampText} — non signé par le praticien.`;
+                left.appendChild(origin);
+            }
 
             const actionsDiv = document.createElement('div');
             actionsDiv.className = "flex items-center space-x-2 w-full md:w-auto justify-end flex-wrap gap-2";
@@ -1668,6 +2945,7 @@ function renderPatientView() {
 }
 
 async function logSpecificDose(med, doseKey, actionType, scheduledTime = null) {
+    if (!AppState.isUnlocked || !AppState.activeKey) return false;
     const actionLock = `${med.id}:${doseKey}`;
     if (AppState.pendingDoseActions.has(actionLock)) return false;
     AppState.pendingDoseActions.add(actionLock);
@@ -1694,6 +2972,9 @@ async function logSpecificDose(med, doseKey, actionType, scheduledTime = null) {
     };
 
     AppState.logs.push(logEntry);
+    if (AppState.logs.length > MAX_IMPORT_LOGS) {
+        AppState.logs = AppState.logs.slice(-MAX_IMPORT_LOGS);
+    }
     if (!await persistVault()) return false;
     renderAll();
     return true;
@@ -1703,12 +2984,15 @@ async function logSpecificDose(med, doseKey, actionType, scheduledTime = null) {
 }
 
 async function removeDoseLog(doseKey, medId = null, timeSlot = null) {
+    if (!AppState.isUnlocked || !AppState.activeKey) return false;
     const actionLock = `${medId || ''}:${doseKey}`;
     if (AppState.pendingDoseActions.has(actionLock)) return false;
     AppState.pendingDoseActions.add(actionLock);
     try {
     const dateKey = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(AppState.selectedDate || new Date()) : '';
     AppState.logs = AppState.logs.filter(log => {
+        // Seules les actions de prise se retirent : les lignes de signature restent.
+        if (log.action === 'signed') return true;
         if (log.doseKey === doseKey) return false;
         const logDateKey = log.dateKey || (log.timestamp && window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date(log.timestamp)) : '');
         if (medId && log.medId === medId && logDateKey === dateKey) {
@@ -1727,6 +3011,15 @@ async function removeDoseLog(doseKey, medId = null, timeSlot = null) {
 function renderHelperView() {
     if (el.helperLogList) el.helperLogList.textContent = '';
     if (el.helperMissedList) el.helperMissedList.textContent = '';
+
+    if (!AppState.isUnlocked) {
+        if (el.statAdherence) el.statAdherence.textContent = '--%';
+        if (el.statTaken) el.statTaken.textContent = '0';
+        if (el.statSnoozed) el.statSnoozed.textContent = '0';
+        if (el.statMissed) el.statMissed.textContent = '0';
+        if (el.btnLoadMoreLogs) el.btnLoadMoreLogs.classList.add('hidden');
+        return;
+    }
 
     const targetDate = AppState.selectedDate || new Date();
     const targetDateStr = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(targetDate) : targetDate.toISOString().split('T')[0];
@@ -1827,6 +3120,7 @@ function renderHelperView() {
         let actionText = 'Pris';
         if (log.action === 'snoozed') actionText = 'Repoussé';
         if (log.action === 'missed') actionText = 'Ignoré/Manqué';
+        if (log.action === 'signed') actionText = '✍️ Signé';
 
         const slotText = log.timeSlot ? ` [${log.timeSlot}]` : '';
         label.textContent = `${log.medName}${slotText} - ${actionText}`;
@@ -1856,15 +3150,193 @@ function formatDaysFrench(daysArray = []) {
     return daysArray.map(d => FRENCH_DAY_ABBR[d] || d).join(', ');
 }
 
-function renderDoctorView() {
-    if (!el.doctorMedList) return;
-    el.doctorMedList.textContent = '';
+/**
+ * Vue « Praticiens » : professionnels dont le badge a été vérifié sur cet appareil.
+ * La liste est épinglée par empreinte ; retirer une entrée ne supprime aucun
+ * médicament déjà verrouillé.
+ */
+function renderPractitionerView() {
+    if (!el.practitionerList) return;
+    el.practitionerList.textContent = '';
+
+    const msg = document.createElement('p');
+    msg.className = 'text-slate-400 text-center py-4 text-sm';
+
+    if (!AppState.isUnlocked) {
+        msg.textContent = 'Déverrouillez l’application pour voir vos praticiens.';
+        el.practitionerList.appendChild(msg);
+        return;
+    }
+
+    if (AppState.practitioners.length === 0) {
+        msg.textContent = 'Aucun praticien enregistré pour l’instant.';
+        el.practitionerList.appendChild(msg);
+        return;
+    }
+
+    AppState.practitioners.forEach(practitioner => {
+        const card = document.createElement('div');
+        card.className = 'p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800';
+
+        const head = document.createElement('div');
+        head.className = 'flex items-center gap-2 flex-wrap';
+        const name = document.createElement('h4');
+        name.className = 'font-bold text-sm';
+        name.textContent = practitioner.holder || 'Praticien';
+        const role = document.createElement('span');
+        role.className = 'px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200';
+        role.textContent = ROLE_LABELS[practitioner.role] || 'Praticien';
+        head.appendChild(name);
+        head.appendChild(role);
+        if (practitioner.specialty) {
+            const spec = document.createElement('span');
+            spec.className = 'text-[11px] text-slate-500 dark:text-slate-400';
+            spec.textContent = practitioner.specialty;
+            head.appendChild(spec);
+        }
+        card.appendChild(head);
+
+        const details = document.createElement('p');
+        details.className = 'text-[11px] text-slate-500 dark:text-slate-400 mt-1 break-words';
+        const expiry = practitioner.licenseExpiresAt
+            ? new Date(practitioner.licenseExpiresAt).toLocaleDateString('fr-FR')
+            : 'inconnue';
+        details.textContent = `Clé ${fingerprintShort(practitioner.fingerprint)} · Licence ${expiry}` +
+            (practitioner.regNo ? ` · ${practitioner.regNo}` : '');
+        card.appendChild(details);
+
+        const actions = document.createElement('div');
+        actions.className = 'flex justify-end mt-2';
+        const forget = document.createElement('button');
+        forget.type = 'button';
+        forget.className = 'px-2.5 py-1 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer';
+        forget.textContent = 'Oublier';
+        forget.onclick = () => forgetPractitioner(practitioner.fingerprint);
+        actions.appendChild(forget);
+        card.appendChild(actions);
+
+        el.practitionerList.appendChild(card);
+    });
+}
+
+/** Retire l'épinglage d'un praticien ; ses entrées verrouillées restent en place. */
+async function forgetPractitioner(fingerprint) {
+    if (!AppState.isUnlocked) return;
+    const practitioner = AppState.practitioners.find(p => p.fingerprint === fingerprint);
+    if (!practitioner) return;
+    const pending = pendingSignatureEntries(fingerprint).length;
+    const warning = pending > 0
+        ? `\n\n⚠️ ${pending} entrée(s) de ce praticien n’ont pas encore de signature.\n` +
+          'Après « Oublier », vous ne pourrez plus demander leur signature : elles resteront « non signé ».'
+        : '';
+    if (!window.confirm(`Oublier ${practitioner.holder} ?\n\nLes médicaments qu’il a ajoutés restent verrouillés et attribués.${warning}`)) return;
+    AppState.practitioners = AppState.practitioners.filter(p => p.fingerprint !== fingerprint);
+    if (AppState.medicationSession && AppState.medicationSession.fingerprint === fingerprint) {
+        AppState.medicationSession = null;
+    }
+    if (!await persistVault()) return;
+    renderAll();
+}
+
+/** Bandeau de session praticien dans la vue patient. */
+function renderPractitionerSession() {
+    const banner = el.practitionerSessionBanner;
+    if (!banner) return;
+
+    const session = getActivePractitionerSession();
+    if (!session) {
+        banner.classList.add('hidden');
+        if (el.practitionerSessionText) el.practitionerSessionText.textContent = '';
+        return;
+    }
+
+    if (el.practitionerSessionText) {
+        const role = ROLE_LABELS[session.role] || 'Praticien';
+        el.practitionerSessionText.textContent = `Session praticien : ${session.holder} (${role}` +
+            `${session.specialty ? ' — ' + session.specialty : ''}). ` +
+            'Les médicaments ajoutés maintenant seront verrouillés et attribués. ' +
+            'La signature se demande ensuite depuis la page Praticiens.';
+    }
+    banner.classList.remove('hidden');
+}
+
+/** Liste repliée des entrées archivées, avec leur motif et leur auteur. */
+function renderArchivedMedications() {
+    if (!el.archivedMedList || !el.archivedMedsBox) return;
+    el.archivedMedList.textContent = '';
+
+    const items = AppState.isUnlocked ? AppState.archivedMedications : [];
+    if (items.length === 0) {
+        el.archivedMedsBox.classList.add('hidden');
+        return;
+    }
+    el.archivedMedsBox.classList.remove('hidden');
+
+    items.forEach(med => {
+        const row = document.createElement('div');
+        row.className = 'p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900';
+
+        const title = document.createElement('p');
+        title.className = 'font-semibold text-slate-700 dark:text-slate-200';
+        title.textContent = `${med.name}${med.dosage ? ` (${med.dosage})` : ''}`;
+        row.appendChild(title);
+
+        const meta = document.createElement('p');
+        meta.className = 'text-[11px] text-slate-500 dark:text-slate-400';
+        const stamp = med.archivedAt ? new Date(med.archivedAt).toLocaleDateString('fr-FR') : 'date inconnue';
+        meta.textContent = `Archivé le ${stamp} · Motif : ${med.archiveReason || 'non précisé'}`;
+        row.appendChild(meta);
+
+        if (med.locked && med.attribution) {
+            const origin = document.createElement('p');
+            const signed = med.assurance === 'signed' || med.attribution.assurance === 'signed';
+            origin.className = signed
+                ? 'text-[11px] text-emerald-700 dark:text-emerald-300'
+                : 'text-[11px] text-amber-700 dark:text-amber-300';
+            origin.textContent = signed
+                ? `✍️ Signé par ${med.attribution.holder || 'un praticien'} — signature vérifiée.`
+                : `Ajouté par ${med.attribution.holder || 'un praticien'} — non signé par le praticien.`;
+            row.appendChild(origin);
+        }
+
+        // Remplacement : lien vers la nouvelle entrée, ou action pour la créer.
+        const replacement = med.replacedById
+            ? AppState.medications.find(m => m.id === med.replacedById)
+            : null;
+        const footer = document.createElement('div');
+        footer.className = 'flex flex-wrap items-center justify-end gap-2 mt-1';
+
+        if (med.replacedById) {
+            const note = document.createElement('p');
+            note.className = 'text-[11px] text-slate-500 dark:text-slate-400 mr-auto';
+            note.textContent = replacement
+                ? `Remplacée par « ${replacement.name} »`
+                : 'Remplacée par une entrée supprimée depuis.';
+            footer.appendChild(note);
+        } else {
+            const btnReplace = document.createElement('button');
+            btnReplace.type = 'button';
+            btnReplace.className = 'px-2.5 py-1 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer';
+            btnReplace.textContent = 'Remplacer';
+            btnReplace.onclick = () => openReplacementForm(med);
+            footer.appendChild(btnReplace);
+        }
+        row.appendChild(footer);
+
+        el.archivedMedList.appendChild(row);
+    });
+}
+
+/** Liste des médicaments du coffre, éditable par le patient (entrées non verrouillées). */
+function renderMedicationManager() {
+    if (!el.medManagerList) return;
+    el.medManagerList.textContent = '';
 
     if (!AppState.isUnlocked) {
         const msg = document.createElement('p');
         msg.className = "text-slate-400 text-center py-4 text-sm";
-        msg.textContent = "Coffre verrouillé. Déverrouillez pour modifier les ordonnances.";
-        el.doctorMedList.appendChild(msg);
+        msg.textContent = "Coffre verrouillé. Déverrouillez pour gérer vos médicaments.";
+        el.medManagerList.appendChild(msg);
         return;
     }
 
@@ -1879,7 +3351,7 @@ function renderDoctorView() {
         const msg = document.createElement('p');
         msg.className = "text-slate-400 text-center py-4 text-sm";
         msg.textContent = "Aucun médicament trouvé pour cette spécialité.";
-        el.doctorMedList.appendChild(msg);
+        el.medManagerList.appendChild(msg);
         return;
     }
 
@@ -1903,6 +3375,13 @@ function renderDoctorView() {
         titleRow.appendChild(title);
         titleRow.appendChild(specialtyBadge);
 
+        if (med.locked) {
+            const lockBadge = document.createElement('span');
+            lockBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200";
+            lockBadge.textContent = '🔒 ' + ((med.attribution && med.attribution.holder) || 'Praticien');
+            titleRow.appendChild(lockBadge);
+        }
+
         const sub = document.createElement('p');
         sub.className = "text-xs text-slate-500 dark:text-slate-400 mt-1";
         const displayTimes = Array.isArray(med.times) && med.times.length > 0
@@ -1915,30 +3394,57 @@ function renderDoctorView() {
         else if (med.frequency === 'every_x_hours') freqLabel = `Toutes les ${med.timing?.period || 8}h`;
         else if (med.frequency === 'prn' || med.asNeeded) freqLabel = `Si besoin (Max: ${med.timing?.maxDailyDoses || '∞'}/24 h)`;
         else if (med.frequency === 'stat') freqLabel = 'Dose unique (STAT)';
+        else if (med.frequency === 'monthly') freqLabel = `Mensuel (le ${med.schedule?.dayOfMonth || '?'} du mois)`;
+        else if (med.frequency === 'cyclic') freqLabel = `Cyclique (${med.schedule?.activeDays ?? 21} jours actifs / ${med.schedule?.restDays ?? 7} jours de repos)`;
+        else if (med.frequency === 'tapering') freqLabel = `Dégressif (${Array.isArray(med.schedule?.phases) ? med.schedule.phases.length : 0} phases)`;
 
         sub.textContent = `${freqLabel} | Heures: ${displayTimes}${med.instructions ? ` | ${med.instructions}` : ''}`;
 
         info.appendChild(titleRow);
         info.appendChild(sub);
 
+        if (med.locked) {
+            const origin = document.createElement('p');
+            const signed = med.assurance === 'signed' || (med.attribution && med.attribution.assurance === 'signed');
+            origin.className = signed
+                ? "text-[11px] text-emerald-700 dark:text-emerald-300 mt-1"
+                : "text-[11px] text-amber-700 dark:text-amber-300 mt-1";
+            const stampSource = signed && med.attribution && med.attribution.issuedAt
+                ? med.attribution.issuedAt
+                : med.attribution && med.attribution.addedAt;
+            const addedAt = stampSource ? new Date(stampSource).toLocaleDateString('fr-FR') : 'date inconnue';
+            origin.textContent = signed
+                ? `✍️ Signé par ${(med.attribution && med.attribution.holder) || 'un praticien'} le ${addedAt} — signature vérifiée sur cet appareil.`
+                : `Ajouté par ${(med.attribution && med.attribution.holder) || 'un praticien'} le ${addedAt} — non signé par le praticien.`;
+            info.appendChild(origin);
+        }
+
         const actions = document.createElement('div');
         actions.className = "flex space-x-2 self-end md:self-center";
 
-        const btnEdit = document.createElement('button');
-        btnEdit.className = "px-2.5 py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded text-xs font-semibold cursor-pointer transition";
-        btnEdit.textContent = "Modifier";
-        btnEdit.onclick = () => openEditMedModal(med);
+        if (med.locked) {
+            const btnArchive = document.createElement('button');
+            btnArchive.className = "px-2.5 py-1 bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 rounded text-xs font-semibold hover:bg-amber-200 dark:hover:bg-amber-800 cursor-pointer";
+            btnArchive.textContent = "Archiver";
+            btnArchive.onclick = () => archiveMedication(med.id);
+            actions.appendChild(btnArchive);
+        } else {
+            const btnEdit = document.createElement('button');
+            btnEdit.className = "px-2.5 py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded text-xs font-semibold cursor-pointer transition";
+            btnEdit.textContent = "Modifier";
+            btnEdit.onclick = () => openEditMedModal(med);
 
-        const btnDelete = document.createElement('button');
-        btnDelete.className = "px-2.5 py-1 bg-rose-500 text-white rounded text-xs font-semibold hover:bg-rose-600 cursor-pointer";
-        btnDelete.textContent = "Supprimer";
-        btnDelete.onclick = () => deleteMedication(med.id);
+            const btnDelete = document.createElement('button');
+            btnDelete.className = "px-2.5 py-1 bg-rose-500 text-white rounded text-xs font-semibold hover:bg-rose-600 cursor-pointer";
+            btnDelete.textContent = "Supprimer";
+            btnDelete.onclick = () => deleteMedication(med.id);
 
-        actions.appendChild(btnEdit);
-        actions.appendChild(btnDelete);
+            actions.appendChild(btnEdit);
+            actions.appendChild(btnDelete);
+        }
         card.appendChild(info);
         card.appendChild(actions);
-        el.doctorMedList.appendChild(card);
+        el.medManagerList.appendChild(card);
     });
 }
 
@@ -1946,10 +3452,12 @@ if (el.btnOpenAddMed) {
     el.btnOpenAddMed.onclick = () => {
         if (!AppState.isUnlocked) return;
         AppState.targetEditId = null;
+        AppState.replacementOf = null;
         if (el.medFormTitle) el.medFormTitle.textContent = "Ajouter un médicament";
         if (el.formMed) el.formMed.reset();
         const medTimesInput = document.getElementById('medTimes');
         if (medTimesInput) medTimesInput.value = '08:00';
+        clearPhaseRows();
         toggleConditionalFormFields('daily');
         openModal(el.modalMedForm);
     };
@@ -1957,8 +3465,120 @@ if (el.btnOpenAddMed) {
 
 if (el.btnCancelMedForm) {
     el.btnCancelMedForm.onclick = () => {
+        AppState.replacementOf = null;
         closeModal(el.modalMedForm);
     };
+}
+
+/* Traitement dégressif : une ligne par phase (début, fin, heures, libellé). */
+const PHASE_FIELD_DEFS = [
+    { key: 'startDate', label: 'Début', type: 'date' },
+    { key: 'endDate', label: 'Fin', type: 'date' },
+    { key: 'times', label: 'Heures (ex: 08:00, 20:00)', type: 'text' },
+    { key: 'label', label: 'Libellé (ex: Semaine 1)', type: 'text' }
+];
+
+function createPhaseRow(phase = {}) {
+    const row = document.createElement('div');
+    row.className = 'med-phase-row p-2 rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900';
+
+    PHASE_FIELD_DEFS.forEach(def => {
+        const cell = document.createElement('div');
+        const label = document.createElement('label');
+        label.className = 'block text-[11px] font-semibold mb-1';
+        label.textContent = def.label;
+        const input = document.createElement('input');
+        input.type = def.type;
+        input.className = 'med-phase-input w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs focus:ring-2 focus:ring-emerald-500';
+        input.dataset.phaseField = def.key;
+        if (def.key === 'times') {
+            input.value = Array.isArray(phase.times) ? phase.times.join(', ') : '';
+            input.placeholder = 'ex: 08:00, 20:00';
+            input.maxLength = 200;
+        } else if (def.key === 'label') {
+            input.value = typeof phase.label === 'string' ? phase.label : '';
+            input.maxLength = 60;
+        } else {
+            input.value = typeof phase[def.key] === 'string' ? phase[def.key] : '';
+        }
+        cell.appendChild(label);
+        cell.appendChild(input);
+        row.appendChild(cell);
+    });
+
+    const btnRemove = document.createElement('button');
+    btnRemove.type = 'button';
+    btnRemove.className = 'px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer';
+    btnRemove.textContent = '✕';
+    btnRemove.setAttribute('aria-label', 'Supprimer cette phase');
+    btnRemove.onclick = () => row.remove();
+    row.appendChild(btnRemove);
+
+    return row;
+}
+
+function addPhaseRow(phase = {}) {
+    const list = document.getElementById('medPhasesList');
+    if (!list) return;
+    if (list.children.length >= MAX_TAPER_PHASES) {
+        alert(`Un traitement dégressif accepte au maximum ${MAX_TAPER_PHASES} phases.`);
+        return;
+    }
+    list.appendChild(createPhaseRow(phase));
+}
+
+function clearPhaseRows() {
+    const list = document.getElementById('medPhasesList');
+    if (list) list.textContent = '';
+}
+
+/** Lit les phases du formulaire. Retourne { phases } ou { error }. */
+function getFormPhases() {
+    const rows = Array.from(document.querySelectorAll('#medPhasesList .med-phase-row'));
+    const phases = [];
+
+    for (const row of rows) {
+        const read = (key) => (row.querySelector(`[data-phase-field="${key}"]`)?.value || '').trim();
+        const startDate = read('startDate');
+        const endDate = read('endDate');
+        const rawTimes = read('times');
+        const label = read('label').slice(0, 60);
+
+        if (!startDate && !endDate && !rawTimes) continue; // ligne vide ignorée
+        if (!startDate || !endDate || !isValidIsoDateStr(startDate) || !isValidIsoDateStr(endDate)) {
+            return { error: 'Chaque phase doit avoir une date de début et une date de fin valides.' };
+        }
+        if (startDate > endDate) {
+            return { error: 'Dans une phase, la date de début doit être antérieure ou égale à la date de fin.' };
+        }
+
+        const items = rawTimes.split(',').map(s => s.trim()).filter(Boolean);
+        if (items.length === 0 || items.length > MAX_TIMES_PER_MED) {
+            return { error: `Chaque phase doit contenir entre 1 et ${MAX_TIMES_PER_MED} heures de prise.` };
+        }
+        const times = [];
+        for (const item of items) {
+            const clean = sanitizeTimeInput(item);
+            if (!clean) return { error: `Heure invalide dans une phase : « ${item} ». Format attendu HH:MM.` };
+            times.push(clean);
+        }
+
+        phases.push({
+            startDate,
+            endDate,
+            times: [...new Set(times)].sort(),
+            label: label || null
+        });
+    }
+
+    if (phases.length === 0) return { error: 'Ajoutez au moins une phase pour un traitement dégressif.' };
+    const sorted = phases.slice().sort((a, b) => (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : 0));
+    return { phases: sorted };
+}
+
+const btnAddPhase = document.getElementById('btnAddPhase');
+if (btnAddPhase) {
+    btnAddPhase.onclick = () => addPhaseRow();
 }
 
 function toggleConditionalFormFields(frequency) {
@@ -1968,9 +3588,12 @@ function toggleConditionalFormFields(frequency) {
     const periodGroup = document.getElementById('medPeriodGroup');
     const periodUnitGroup = document.getElementById('medPeriodUnitGroup');
     const periodUnitSelect = document.getElementById('medPeriodUnit');
+    const monthlyGroup = document.getElementById('monthlyGroup');
+    const cyclicGroup = document.getElementById('cyclicGroup');
+    const taperingGroup = document.getElementById('taperingGroup');
 
     if (periodUnitSelect) {
-        const fixedUnits = { every_x_hours: 'h', weekly: 'wk', every_x_days: 'd' };
+        const fixedUnits = { every_x_hours: 'h', weekly: 'wk', every_x_days: 'd', monthly: 'd', cyclic: 'd', tapering: 'd' };
         if (fixedUnits[frequency]) {
             periodUnitSelect.value = fixedUnits[frequency];
             periodUnitSelect.disabled = true;
@@ -2008,7 +3631,8 @@ function toggleConditionalFormFields(frequency) {
     }
 
     if (timesGroup) {
-        if (frequency === 'prn') {
+        // Un traitement dégressif décrit ses heures dans chaque phase.
+        if (frequency === 'prn' || frequency === 'tapering') {
             timesGroup.classList.add('hidden');
         } else {
             timesGroup.classList.remove('hidden');
@@ -2016,7 +3640,8 @@ function toggleConditionalFormFields(frequency) {
     }
 
     if (periodGroup && periodUnitGroup) {
-        if (frequency === 'daily' || frequency === 'prn' || frequency === 'stat') {
+        if (frequency === 'daily' || frequency === 'prn' || frequency === 'stat'
+            || frequency === 'monthly' || frequency === 'cyclic' || frequency === 'tapering') {
             periodGroup.classList.add('hidden');
             periodUnitGroup.classList.add('hidden');
         } else {
@@ -2024,11 +3649,66 @@ function toggleConditionalFormFields(frequency) {
             periodUnitGroup.classList.remove('hidden');
         }
     }
+
+    if (monthlyGroup) {
+        if (frequency === 'monthly') {
+            monthlyGroup.classList.remove('hidden');
+        } else {
+            monthlyGroup.classList.add('hidden');
+        }
+    }
+
+    if (cyclicGroup) {
+        if (frequency === 'cyclic') {
+            cyclicGroup.classList.remove('hidden');
+        } else {
+            cyclicGroup.classList.add('hidden');
+        }
+    }
+
+    if (taperingGroup) {
+        if (frequency === 'tapering') {
+            taperingGroup.classList.remove('hidden');
+        } else {
+            taperingGroup.classList.add('hidden');
+        }
+    }
 }
 
 function openEditMedModal(med) {
+    if (!AppState.isUnlocked || !AppState.activeKey) return;
+    if (med && med.locked) {
+        alert('Ce médicament a été ajouté par un professionnel de santé : il ne peut pas être modifié.\n\nUtilisez « Archiver » et indiquez le motif si le traitement doit s’arrêter.');
+        return;
+    }
     AppState.targetEditId = med.id;
+    AppState.replacementOf = null;
     if (el.medFormTitle) el.medFormTitle.textContent = "Modifier le médicament";
+    populateMedForm(med);
+    openModal(el.modalMedForm);
+}
+
+/**
+ * Prépare une nouvelle entrée qui remplace une entrée archivée.
+ * Le lien est conservé des deux côtés : la nouvelle entrée doit être resignée.
+ */
+function openReplacementForm(archived) {
+    if (!AppState.isUnlocked || !AppState.activeKey || !archived) return;
+    if (archived.replacedById) return;
+    if (AppState.medications.length >= MAX_IMPORT_MEDICATIONS) {
+        alert(`Nombre maximum de médicaments atteint (${MAX_IMPORT_MEDICATIONS}).`);
+        return;
+    }
+    AppState.targetEditId = null;
+    AppState.replacementOf = archived.id;
+    if (el.formMed) el.formMed.reset();
+    if (el.medFormTitle) el.medFormTitle.textContent = `Remplacer « ${archived.name} »`;
+    populateMedForm(archived);
+    openModal(el.modalMedForm);
+}
+
+/** Remplit le formulaire avec une entrée existante, sans décider s'il s'agit d'un ajout. */
+function populateMedForm(med) {
     if (el.medName) el.medName.value = med.name || '';
     if (el.medDosage) el.medDosage.value = med.dosage || '';
     
@@ -2068,19 +3748,35 @@ function openEditMedModal(med) {
     const medMinIntervalEl = document.getElementById('medMinIntervalHours');
     if (medMinIntervalEl) medMinIntervalEl.value = med.timing?.minIntervalHours || '';
 
+    const medDayOfMonthEl = document.getElementById('medDayOfMonth');
+    if (medDayOfMonthEl) medDayOfMonthEl.value = med.schedule?.dayOfMonth ?? '';
+
+    const medActiveDaysEl = document.getElementById('medActiveDays');
+    if (medActiveDaysEl) medActiveDaysEl.value = med.schedule?.activeDays ?? 21;
+
+    const medRestDaysEl = document.getElementById('medRestDays');
+    if (medRestDaysEl) medRestDaysEl.value = med.schedule?.restDays ?? 7;
+
+    clearPhaseRows();
+    const phases = Array.isArray(med.schedule?.phases) ? med.schedule.phases : [];
+    phases.forEach(phase => addPhaseRow(phase && typeof phase === 'object' ? phase : {}));
+
     const activeDays = med.timing?.dayOfWeek || [];
     const DAY_INDEX_TO_NAME = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
     const activeNames = activeDays.map(d => typeof d === 'number' ? DAY_INDEX_TO_NAME[d] : String(d).toLowerCase());
     document.querySelectorAll('input[name="medDayOfWeek"]').forEach(cb => {
         cb.checked = activeNames.includes(cb.value.toLowerCase());
     });
-
-    openModal(el.modalMedForm);
 }
 
 async function deleteMedication(medId) {
     if (!AppState.isUnlocked) return;
     const med = AppState.medications.find(m => m.id === medId);
+    if (med && med.locked) {
+        // Une entrée de praticien ne se supprime pas : elle s'archive avec un motif.
+        await archiveMedication(medId);
+        return;
+    }
     const name = med ? med.name : 'ce médicament';
     if (!window.confirm(`Êtes-vous sûr de vouloir supprimer définitivement "${name}" ?`)) return;
     AppState.medications = AppState.medications.filter(m => m.id !== medId);
@@ -2110,14 +3806,17 @@ function getFormTimesArray(frequency) {
         const clean = sanitizeTimeInput(item);
         if (clean) validTimes.push(clean);
     }
-    return validTimes.length > 0 && validTimes.length === rawItems.length ? [...new Set(validTimes)] : null;
+    if (validTimes.length === 0 || validTimes.length !== rawItems.length) return null;
+    const uniqueSorted = [...new Set(validTimes)].sort();
+    return uniqueSorted.length <= MAX_TIMES_PER_MED ? uniqueSorted : null;
 }
 
-function buildMedicationFromForm(existingId = null) {
+function buildMedicationFromForm(existingId = null, options = {}) {
     const frequency = document.getElementById('medFrequency')?.value || 'daily';
     const asNeeded = frequency === 'prn';
+    const usesScheduleObject = frequency === 'monthly' || frequency === 'cyclic' || frequency === 'tapering';
     const rawPeriod = Number(document.getElementById('medPeriod')?.value || 1);
-    const period = Number.isFinite(rawPeriod) && rawPeriod > 0 ? rawPeriod : 1;
+    const period = Number.isInteger(rawPeriod) && rawPeriod >= 1 && rawPeriod <= MAX_PERIOD_VALUE ? rawPeriod : 1;
 
     const periodUnit = frequency === 'every_x_hours'
         ? 'h'
@@ -2125,25 +3824,35 @@ function buildMedicationFromForm(existingId = null) {
         ? 'wk'
         : frequency === 'every_x_days'
         ? 'd'
+        : (frequency === 'monthly' || frequency === 'cyclic' || frequency === 'tapering')
+        ? 'd'
         : (document.getElementById('medPeriodUnit')?.value || 'd');
 
     const dayOfWeek = Array.from(document.querySelectorAll('input[name="medDayOfWeek"]:checked'))
         .map(cb => cb.value);
 
-    const timeOfDay = getFormTimesArray(frequency);
+    const formTimes = getFormTimesArray(frequency);
+    const phaseTimes = Array.isArray(options.phases) && options.phases[0] ? options.phases[0].times : null;
+    // Dégressif : les heures viennent de la première phase, pas du champ masqué.
+    const timeOfDay = frequency === 'tapering'
+        ? (phaseTimes || ['08:00'])
+        : (formTimes || phaseTimes || ['08:00']);
 
     const todayStr = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date()) : new Date().toISOString().split('T')[0];
     const startDate = document.getElementById('medStartDate')?.value || todayStr;
     const endDate = document.getElementById('medEndDate')?.value || null;
 
-    const maxDailyVal = document.getElementById('medMaxDailyDoses')?.value;
-    const minIntervalVal = document.getElementById('medMinIntervalHours')?.value;
+    const rawSpecialty = (document.getElementById('medSpecialty')?.value || '').trim();
+    const specialty = ALLOWED_SPECIALTIES.has(rawSpecialty) ? rawSpecialty : 'Autres-Généraliste';
+
+    const maxDailyVal = document.getElementById('medMaxDailyDoses')?.value.trim();
+    const minIntervalVal = document.getElementById('medMinIntervalHours')?.value.trim();
 
     return {
         id: existingId || crypto.randomUUID(),
         name: (document.getElementById('medName')?.value.trim() || 'Médicament').slice(0, 120),
         dosage: (document.getElementById('medDosage')?.value.trim() || '').slice(0, 80),
-        specialty: (document.getElementById('medSpecialty')?.value.trim() || 'Autres-Généraliste').slice(0, 80),
+        specialty,
         instructions: (document.getElementById('medInstructions')?.value.trim() || '').slice(0, 500),
         frequency,
         asNeeded,
@@ -2155,14 +3864,33 @@ function buildMedicationFromForm(existingId = null) {
                 end: endDate || null
             },
             frequency: asNeeded ? 0 : 1,
-            period,
+            // Mensuel, cyclique et dégressif portent leurs paramètres dans `schedule`.
+            period: usesScheduleObject ? 1 : period,
             periodUnit,
             dayOfWeek,
             timeOfDay,
             maxDailyDoses: asNeeded && maxDailyVal ? Number(maxDailyVal) : null,
             minIntervalHours: asNeeded && minIntervalVal ? Number(minIntervalVal) : null
-        }
+        },
+        schedule: buildScheduleObject()
     };
+
+    function buildScheduleObject() {
+        const base = { pattern: frequency };
+        if (startDate) base.startDate = startDate;
+        if (endDate) base.endDate = endDate;
+        if (frequency === 'monthly') {
+            base.dayOfMonth = Number(document.getElementById('medDayOfMonth')?.value || 0) || null;
+        }
+        if (frequency === 'cyclic') {
+            base.activeDays = Math.max(1, Number(document.getElementById('medActiveDays')?.value || 21));
+            base.restDays = Math.max(0, Number(document.getElementById('medRestDays')?.value || 7));
+        }
+        if (frequency === 'tapering') {
+            base.phases = Array.isArray(options.phases) ? options.phases : [];
+        }
+        return base;
+    }
 }
 
 if (el.formMed) {
@@ -2170,40 +3898,194 @@ if (el.formMed) {
         e.preventDefault();
         if (!AppState.isUnlocked) return;
 
-        const startVal = document.getElementById('medStartDate')?.value;
-        const endVal = document.getElementById('medEndDate')?.value;
+        if (!AppState.targetEditId && AppState.medications.length >= MAX_IMPORT_MEDICATIONS) {
+            alert(`Nombre maximum de médicaments atteint (${MAX_IMPORT_MEDICATIONS}).`);
+            return;
+        }
+
+        const rawName = el.medName?.value ?? '';
+        const trimmedName = rawName.trim();
+        if (!trimmedName || trimmedName.length > 120 || hasDisallowedControlChars(rawName)) {
+            alert("Veuillez saisir un nom de médicament valide (1 à 120 caractères, sans caractère de contrôle).");
+            el.medName?.focus();
+            return;
+        }
+
+        const rawDosage = el.medDosage?.value ?? '';
+        const trimmedDosage = rawDosage.trim();
+        if (!trimmedDosage || trimmedDosage.length > 80 || hasDisallowedControlChars(rawDosage)) {
+            alert("Veuillez saisir un dosage valide (1 à 80 caractères, sans caractère de contrôle).");
+            el.medDosage?.focus();
+            return;
+        }
+
+        const rawInstructions = el.medInstructions?.value ?? '';
+        if (rawInstructions.length > 500 || hasDisallowedControlChars(rawInstructions)) {
+            alert("Les instructions doivent contenir au maximum 500 caractères sans caractère de contrôle.");
+            el.medInstructions?.focus();
+            return;
+        }
+
+        const rawSpecialty = (el.medSpecialty?.value || '').trim();
+        if (!ALLOWED_SPECIALTIES.has(rawSpecialty)) {
+            alert("Veuillez sélectionner une spécialité valide.");
+            el.medSpecialty?.focus();
+            return;
+        }
+
+        const startVal = document.getElementById('medStartDate')?.value || '';
+        const endVal = document.getElementById('medEndDate')?.value || '';
+        if (!isValidIsoDateStr(startVal) || !isValidIsoDateStr(endVal)) {
+            alert("Erreur : Format de date invalide.");
+            return;
+        }
         if (startVal && endVal && startVal > endVal) {
             alert("Erreur : La date de début ne peut pas être postérieure à la date de fin.");
             return;
         }
 
         const frequency = document.getElementById('medFrequency')?.value || 'daily';
-        if (frequency !== 'prn' && !getFormTimesArray(frequency)) {
-            alert("Veuillez saisir chaque heure au format HH:MM (ex. 08:00 ou 8:00), entre 00:00 et 23:59.");
+        if (!ALLOWED_FREQUENCIES.has(frequency)) {
+            alert("Fréquence de prise invalide.");
+            return;
+        }
+
+        const times = getFormTimesArray(frequency);
+        if (frequency !== 'prn' && frequency !== 'tapering' && !times) {
+            alert(`Veuillez saisir entre 1 et ${MAX_TIMES_PER_MED} heure(s) valides au format HH:MM (ex. 08:00), entre 00:00 et 23:59.`);
             el.medTimes?.focus();
             return;
         }
+
+        if (frequency === 'every_x_days' || frequency === 'weekly' || frequency === 'every_x_hours') {
+            const periodEl = document.getElementById('medPeriod');
+            const periodRaw = periodEl?.value?.trim() || '';
+            const periodNum = Number(periodRaw);
+            const maxAllowed = frequency === 'every_x_hours' ? MAX_PRN_INTERVAL_HOURS : MAX_PERIOD_VALUE;
+            if (!periodRaw || !Number.isInteger(periodNum) || periodNum < 1 || periodNum > maxAllowed) {
+                alert(`L’intervalle doit être un nombre entier entre 1 et ${maxAllowed}.`);
+                periodEl?.focus();
+                return;
+            }
+        }
+
         if (frequency === 'weekly' && !document.querySelector('input[name="medDayOfWeek"]:checked')) {
             alert('Sélectionnez au moins un jour pour cette fréquence hebdomadaire.');
             document.getElementById('weeklyDaysGroup')?.scrollIntoView({ block: 'center' });
             return;
         }
-        if (frequency === 'every_x_hours' && getFormTimesArray(frequency).length !== 1) {
+        if (frequency === 'every_x_hours' && times.length !== 1) {
             alert('Une prise toutes les X heures utilise une seule heure de départ.');
             el.medTimes?.focus();
             return;
         }
 
-        const newMed = buildMedicationFromForm(AppState.targetEditId);
+        if (frequency === 'monthly') {
+            const dayEl = document.getElementById('medDayOfMonth');
+            const dayRaw = (dayEl?.value || '').trim();
+            const dayNum = Number(dayRaw);
+            if (!dayRaw || !Number.isInteger(dayNum) || dayNum < 1 || dayNum > 31) {
+                alert('Indiquez un jour du mois entre 1 et 31.');
+                dayEl?.focus();
+                return;
+            }
+        }
+
+        if (frequency === 'cyclic') {
+            const activeEl = document.getElementById('medActiveDays');
+            const restEl = document.getElementById('medRestDays');
+            const activeNum = Number((activeEl?.value || '').trim());
+            const restNum = Number((restEl?.value || '').trim() || 0);
+            if (!Number.isInteger(activeNum) || activeNum < 1 || activeNum > 365) {
+                alert('Le nombre de jours actifs doit être un entier entre 1 et 365.');
+                activeEl?.focus();
+                return;
+            }
+            if (!Number.isInteger(restNum) || restNum < 0 || restNum > 365) {
+                alert('Le nombre de jours de repos doit être un entier entre 0 et 365.');
+                restEl?.focus();
+                return;
+            }
+        }
+
+        let phaseData = null;
+        if (frequency === 'tapering') {
+            const phaseResult = getFormPhases();
+            if (phaseResult.error) {
+                alert(phaseResult.error);
+                return;
+            }
+            phaseData = phaseResult.phases;
+        }
+
+        if (frequency === 'prn') {
+            const maxDailyEl = document.getElementById('medMaxDailyDoses');
+            const maxDailyRaw = maxDailyEl?.value?.trim() || '';
+            if (maxDailyRaw) {
+                const maxDailyNum = Number(maxDailyRaw);
+                if (!Number.isInteger(maxDailyNum) || maxDailyNum < 1 || maxDailyNum > MAX_PRN_DAILY_DOSES) {
+                    alert(`Le maximum de prises / 24h doit être un entier entre 1 et ${MAX_PRN_DAILY_DOSES}.`);
+                    maxDailyEl?.focus();
+                    return;
+                }
+            }
+            const minIntervalEl = document.getElementById('medMinIntervalHours');
+            const minIntervalRaw = minIntervalEl?.value?.trim() || '';
+            if (minIntervalRaw) {
+                const minIntervalNum = Number(minIntervalRaw);
+                if (!Number.isFinite(minIntervalNum) || minIntervalNum <= 0 || minIntervalNum > MAX_PRN_INTERVAL_HOURS) {
+                    alert(`L’intervalle minimum doit être compris entre 0,5 et ${MAX_PRN_INTERVAL_HOURS} heures.`);
+                    minIntervalEl?.focus();
+                    return;
+                }
+            }
+        }
+
+        const newMed = buildMedicationFromForm(AppState.targetEditId, { phases: phaseData });
+        const session = getActivePractitionerSession();
 
         if (AppState.targetEditId) {
             const idx = AppState.medications.findIndex(m => m.id === AppState.targetEditId);
             if (idx !== -1) {
+                if (AppState.medications[idx].locked) {
+                    alert('Ce médicament a été ajouté par un professionnel de santé : il ne peut pas être modifié.');
+                    closeModal(el.modalMedForm);
+                    return;
+                }
+                newMed.source = 'patient';
                 AppState.medications[idx] = newMed;
             }
+        } else if (session) {
+            // Ajout pendant une session de praticien : entrée verrouillée et attribuée.
+            newMed.source = 'practitioner_session';
+            newMed.assurance = 'witnessed_scan';
+            newMed.locked = true;
+            newMed.attribution = {
+                fingerprint: session.fingerprint,
+                holder: session.holder,
+                role: session.role,
+                specialty: session.specialty,
+                licenseSerial: session.licenseSerial,
+                addedAt: new Date().toISOString(),
+                assurance: 'witnessed_scan'
+            };
+            AppState.medications.push(newMed);
         } else {
+            newMed.source = 'patient';
             AppState.medications.push(newMed);
         }
+
+        // Remplacement d'une entrée archivée : le lien est noté des deux côtés.
+        const replacementId = AppState.targetEditId ? null : AppState.replacementOf;
+        if (replacementId) {
+            const archived = AppState.archivedMedications.find(a => a.id === replacementId);
+            if (archived && !archived.replacedById) {
+                archived.replacedById = newMed.id;
+                archived.replacedAt = new Date().toISOString();
+                newMed.replacesId = archived.id;
+            }
+        }
+        AppState.replacementOf = null;
 
         if (!await persistVault()) return;
         closeModal(el.modalMedForm);

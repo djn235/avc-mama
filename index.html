@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#059669">
     <title>Pilulier Maman - Version Modulaire</title>
     <!-- Content Security Policy & Referrer Policy -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
     <meta name="referrer" content="no-referrer">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
     <link rel="apple-touch-icon" href="icon.svg">
@@ -25,7 +25,7 @@
                 <div>
                     <h1 class="text-xl font-bold tracking-tight">Pilulier Maman</h1>
                     <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span id="roleBadge" class="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-medium">Mode Patient</span>
+                        <span id="roleBadge" class="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-medium">Patient</span>
                         <span id="netStatus" class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">En ligne</span>
                         <span id="offlineReadinessStatus" role="status" aria-live="polite" class="hidden px-2 py-0.5 rounded-full"></span>
                         <button type="button" id="cryptoStatus" class="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 text-xs font-medium cursor-pointer" aria-label="État du coffre : Verrouillé. Cliquer pour déverrouiller.">🔒 Verrouillé</button>
@@ -48,7 +48,7 @@
                     🌙
                 </button>
                 <button id="btnSwitchRole" class="px-3 py-2 rounded-lg bg-emerald-600 text-white font-medium text-sm hover:bg-emerald-700 transition cursor-pointer">
-                    Changer de Mode
+                    Changer de vue
                 </button>
             </div>
         </div>
@@ -103,13 +103,80 @@
 
         <!-- Role: Patient View -->
         <section id="viewPatient" class="space-y-4">
-            <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm">
+            <div class="no-print bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm">
                 <div class="flex justify-between items-center mb-3">
                     <h2 id="patientViewTitle" class="text-lg font-bold">Prises de la journée</h2>
                     <span id="dailyProgress" class="text-sm font-semibold text-emerald-600 dark:text-emerald-400">0/0 pris</span>
                 </div>
                 <div id="patientMedList" class="space-y-3">
                     <p class="text-slate-500 text-center py-6 text-sm">Déverrouillez l'application pour charger les médicaments.</p>
+                </div>
+            </div>
+
+            <!-- Mes médicaments (saisie patient) -->
+            <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm">
+                <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-2">
+                    <h2 class="text-lg font-bold">Mes médicaments</h2>
+
+                    <div class="flex items-center space-x-2 w-full md:w-auto">
+                        <select id="filterSpecialty" aria-label="Filtrer par spécialité" class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-semibold focus:ring-2 focus:ring-emerald-500">
+                            <option value="ALL">Toutes les spécialités</option>
+                            <option value="Autres-Généraliste">Médecin Généraliste et Autres Spécialistes</option>
+                            <option value="Cardiologue">Cardiologue</option>
+                            <option value="Neurologue">Neurologue</option>
+                            <option value="Endocrinologue">Endocrinologue</option>
+                            <option value="Pneumo-Allergo">Pneumologue - Allergologue</option>
+                            <option value="Gastrologue">Gastrologue</option>
+                        </select>
+
+                        <button id="btnOpenAddMed" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 whitespace-nowrap cursor-pointer">
+                            + Ajouter
+                        </button>
+                    </div>
+                </div>
+
+                <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                    Vous pouvez ajouter, modifier ou retirer les médicaments que vous avez saisis vous-même.
+                    Les entrées ajoutées par un professionnel de santé sont verrouillées et restent attribuées à leur auteur.
+                </p>
+
+                <div id="practitionerSessionBanner" class="hidden mb-3 p-2.5 rounded-lg border bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span id="practitionerSessionText"></span>
+                        <button type="button" id="btnEndPractitionerSession" class="px-2.5 py-1 rounded-lg bg-white/70 dark:bg-slate-800 text-emerald-800 dark:text-emerald-200 font-semibold cursor-pointer">Terminer la session</button>
+                    </div>
+                </div>
+
+                <div id="medManagerList" class="space-y-3">
+                    <p class="text-slate-400 text-center py-4">Aucun médicament configuré.</p>
+                </div>
+
+                <details id="archivedMedsBox" class="hidden mt-3">
+                    <summary class="cursor-pointer text-xs font-semibold text-slate-600 dark:text-slate-300">Médicaments archivés</summary>
+                    <div id="archivedMedList" class="space-y-2 mt-2 text-xs"></div>
+                </details>
+
+                <!-- Sauvegarde et sécurité -->
+                <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200 dark:border-slate-700 mt-4 text-xs">
+                    <button type="button" id="btnExportJson" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>📥 Exporter Sauvegarde (JSON)</span>
+                    </button>
+                    <button type="button" id="btnExportDiagnostics" title="Exporter les codes d’erreur techniques, sans données de santé" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>Exporter les diagnostics</span>
+                    </button>
+                    <button type="button" id="btnResetAllData" title="Effacer définitivement le coffre, l'historique et les réglages de cet appareil" class="px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 hover:bg-rose-200 dark:hover:bg-rose-900 font-semibold text-rose-700 dark:text-rose-300 flex items-center space-x-1 cursor-pointer">
+                        <span>🗑️ Réinitialiser tout</span>
+                    </button>
+                    <label id="lblImportJson" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>📤 Restaurer Sauvegarde</span>
+                        <input type="file" id="inputImportJson" accept=".json" class="hidden">
+                    </label>
+                    <button type="button" id="btnOpenChangePin" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>🔑 Changer le code PIN</span>
+                    </button>
+                    <button type="button" id="btnPrintPrescription" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
+                        <span>🖨️ Imprimer l'ordonnance</span>
+                    </button>
                 </div>
             </div>
         </section>
@@ -168,61 +235,73 @@
             </div>
         </section>
 
-        <!-- Role: Doctor View -->
-        <section id="viewDoctor" class="hidden space-y-6">
+        <!-- Vue : praticiens et ordonnances -->
+        <section id="viewPractitioners" class="hidden space-y-6">
             <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm">
-                <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-2">
-                    <h2 class="text-lg font-bold">Gestion des Médicaments (Médecin)</h2>
-                    
-                    <div class="flex items-center space-x-2 w-full md:w-auto">
-                        <!-- Filtre par Spécialité -->
-                        <select id="filterSpecialty" aria-label="Filtrer par spécialité" class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-semibold focus:ring-2 focus:ring-emerald-500">
-                            <option value="ALL">Toutes les spécialités</option>
-                            <option value="Autres-Généraliste">Médecin Généraliste et Autres Spécialistes</option>
-                            <option value="Cardiologue">Cardiologue</option>
-                            <option value="Neurologue">Neurologue</option>
-                            <option value="Endocrinologue">Endocrinologue</option>
-                            <option value="Pneumo-Allergo">Pneumologue - Allergologue</option>
-                            <option value="Gastrologue">Gastrologue</option>
-                        </select>
+                <h2 class="text-lg font-bold mb-1">Mes praticiens</h2>
+                <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                    Les professionnels de santé qui ont scanné leur badge sur cet appareil et signé leurs ajouts.
+                    Les médicaments qu’ils ajoutent sont verrouillés et restent attribués à leur auteur.
+                </p>
+                <div id="practitionerList" class="space-y-2">
+                    <p class="text-slate-400 text-center py-4 text-sm">Aucun praticien enregistré pour l’instant.</p>
+                </div>
 
-                        <button id="btnOpenAddMed" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 whitespace-nowrap cursor-pointer">
-                            + Ajouter
-                        </button>
+                <div class="mt-4 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                    <label for="practitionerBadgeInput" class="block text-xs font-semibold mb-1">Enregistrer un praticien avec son badge</label>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                        Collez le code affiché sur le badge du praticien (il commence par <code>PM5B.</code>).
+                        Sa licence est vérifiée hors ligne et l’empreinte de sa clé est épinglée sur cet appareil.
+                    </p>
+                    <div class="flex flex-wrap gap-2 mb-2">
+                        <button type="button" id="btnScanBadge" class="hidden px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer">📷 Scanner avec la caméra</button>
+                    </div>
+                    <p id="badgeScanHint" class="hidden text-[11px] text-amber-700 dark:text-amber-300 mb-2">
+                        Sur iPhone, utilisez l’appareil photo du téléphone : le QR du badge ouvre directement l’application.
+                    </p>
+                    <textarea id="practitionerBadgeInput" rows="3" spellcheck="false" class="w-full font-mono text-[11px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500" placeholder="PM5B.…"></textarea>
+                    <div id="practitionerBadgeError" role="alert" class="hidden text-xs text-rose-600 dark:text-rose-400 mt-1"></div>
+                    <div class="flex justify-end gap-2 mt-2">
+                        <button type="button" id="btnRegisterPractitioner" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer">Vérifier et enregistrer</button>
                     </div>
                 </div>
 
-                <div class="text-xs text-amber-800 dark:text-amber-300 mb-4 bg-amber-50 dark:bg-amber-950/30 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800">
-                    ⚠️ <strong>Mode Prescription :</strong> Vous pouvez ici ajouter, modifier ou retirer des médicaments. Pensez à exporter une sauvegarde après chaque changement d’ordonnance.
+                <div class="mt-4 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                    <p class="text-xs font-semibold mb-1">Signer les ajouts en attente</p>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                        Un médicament ajouté pendant une session est verrouillé et attribué. La signature réelle se fait sur
+                        l’appareil du praticien : demandez le code, faites-le signer, puis collez l’approbation ici.
+                    </p>
+                    <div id="pendingSignatureList" class="space-y-2 mb-2">
+                        <p class="text-slate-400 text-sm">Aucune entrée n’attend de signature.</p>
+                    </div>
+
+                    <div id="sessionClaimBox" class="hidden mt-2 p-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40">
+                        <p class="text-[11px] font-semibold text-amber-800 dark:text-amber-200 mb-1">
+                            Code à faire signer par le praticien (commence par <code>PM5C.</code>)
+                        </p>
+                        <textarea id="sessionClaimCode" rows="3" readonly spellcheck="false" class="w-full font-mono text-[11px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"></textarea>
+                        <div class="flex justify-end mt-1">
+                            <button type="button" id="btnCopyClaimCode" class="px-2.5 py-1 rounded text-[11px] font-semibold bg-amber-500 text-white hover:bg-amber-600 cursor-pointer">Copier le code</button>
+                        </div>
+                    </div>
+                    <p id="sessionClaimStatus" role="status" class="hidden mt-1"></p>
+
+                    <label for="sessionApprovalInput" class="block text-xs font-semibold mt-3 mb-1">Coller l’approbation signée</label>
+                    <textarea id="sessionApprovalInput" rows="3" spellcheck="false" class="w-full font-mono text-[11px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500" placeholder="PM5A.…"></textarea>
+                    <div id="sessionApprovalError" role="alert" class="hidden text-xs text-rose-600 dark:text-rose-400 mt-1"></div>
+                    <div class="flex justify-end mt-2">
+                        <button type="button" id="btnImportApproval" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer">Vérifier et signer les entrées</button>
+                    </div>
+                    <p id="sessionApprovalStatus" role="status" class="hidden text-xs text-emerald-700 dark:text-emerald-300 mt-2"></p>
                 </div>
 
-                <div id="doctorMedList" class="space-y-3">
-                    <p class="text-slate-400 text-center py-4">Aucun médicament configuré.</p>
-                </div>
-
-                <!-- Backup & Security Section for Doctor -->
-                <div class="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200 dark:border-slate-700 mt-4 text-xs">
-                    <button type="button" id="btnExportJson" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
-                        <span>📥 Exporter Sauvegarde (JSON)</span>
-                    </button>
-                    <button type="button" id="btnExportDiagnostics" title="Exporter les codes d’erreur techniques, sans données de santé" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
-                        <span>Exporter les diagnostics</span>
-                    </button>
-                    <button type="button" id="btnResetAllData" title="Effacer définitivement le coffre, l'historique et les réglages de cet appareil" class="px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 hover:bg-rose-200 dark:hover:bg-rose-900 font-semibold text-rose-700 dark:text-rose-300 flex items-center space-x-1 cursor-pointer">
-                        <span>🗑️ Réinitialiser tout</span>
-                    </button>
-                    <label id="lblImportJson" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
-                        <span>📤 Restaurer Sauvegarde</span>
-                        <input type="file" id="inputImportJson" accept=".json" class="hidden">
-                    </label>
-                    <button type="button" id="btnOpenChangePin" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
-                        <span>🔑 Changer le code PIN</span>
-                    </button>
-                    <button type="button" id="btnPrintPrescription" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
-                        <span>🖨️ Imprimer l'ordonnance</span>
-                    </button>
-                </div>
+                <p class="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+                    Le badge et la signature se trouvent dans l’<a href="pro.html" class="underline font-semibold">espace praticien</a>,
+                    sur l’appareil du praticien. Cette application ne contient aucune clé de praticien.
+                </p>
             </div>
+
         </section>
 
         <details class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 text-sm">
@@ -267,6 +346,7 @@
         </div>
     </div>
 
+    <!-- Modal : approuver une session (côté praticien) -->
     <!-- Modal Formulaire Médicament -->
     <div id="modalMedForm" role="dialog" aria-modal="true" aria-labelledby="medFormTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
         <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
@@ -307,6 +387,9 @@
                             <option value="every_x_days">Tous les X jours</option>
                             <option value="weekly">Jours de la semaine</option>
                             <option value="every_x_hours">Toutes les X heures</option>
+                            <option value="monthly">Mensuel (jour du mois)</option>
+                            <option value="cyclic">Cyclique (jours actifs / repos)</option>
+                            <option value="tapering">Dégressif (phases)</option>
                             <option value="prn">Si besoin (PRN)</option>
                             <option value="stat">Dose unique (STAT)</option>
                         </select>
@@ -314,7 +397,7 @@
 
                     <div id="medPeriodGroup">
                         <label for="medPeriod" class="block text-xs font-semibold mb-1">Intervalle (période)</label>
-                        <input id="medPeriod" type="number" min="1" value="1" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                        <input id="medPeriod" type="number" min="1" max="3650" step="1" value="1" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
                     </div>
 
                     <div id="medPeriodUnitGroup">
@@ -357,12 +440,42 @@
                 <div id="prnLimitsGroup" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 hidden">
                     <div>
                         <label for="medMaxDailyDoses" class="block text-xs font-semibold mb-1">Max prises / 24h</label>
-                        <input id="medMaxDailyDoses" type="number" min="1" placeholder="ex: 4" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                        <input id="medMaxDailyDoses" type="number" min="1" max="100" step="1" placeholder="ex: 4" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
                     </div>
                     <div>
                         <label for="medMinIntervalHours" class="block text-xs font-semibold mb-1">Intervalle min (heures)</label>
-                        <input id="medMinIntervalHours" type="number" min="1" step="0.5" placeholder="ex: 4" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                        <input id="medMinIntervalHours" type="number" min="0.5" max="168" step="0.5" placeholder="ex: 4" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
                     </div>
+                </div>
+
+                <!-- Monthly: day of month (visible when monthly) -->
+                <div id="monthlyGroup" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 hidden">
+                    <div>
+                        <label for="medDayOfMonth" class="block text-xs font-semibold mb-1">Jour du mois (1–31)</label>
+                        <input id="medDayOfMonth" type="number" min="1" max="31" step="1" placeholder="ex: 15" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Le 29, 30 ou 31 tombe le dernier jour des mois plus courts.</p>
+                    </div>
+                </div>
+
+                <!-- Cyclic: active days / rest days (visible when cyclic) -->
+                <div id="cyclicGroup" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 hidden">
+                    <div>
+                        <label for="medActiveDays" class="block text-xs font-semibold mb-1">Jours actifs</label>
+                        <input id="medActiveDays" type="number" min="1" max="365" step="1" value="21" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                    </div>
+                    <div>
+                        <label for="medRestDays" class="block text-xs font-semibold mb-1">Jours de repos</label>
+                        <input id="medRestDays" type="number" min="0" max="365" step="1" value="7" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500" />
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Le cycle repart de la date de début.</p>
+                    </div>
+                </div>
+
+                <!-- Tapering: phases (visible when tapering) -->
+                <div id="taperingGroup" class="mt-3 hidden">
+                    <span class="block text-xs font-semibold mb-1">Phases du traitement dégressif</span>
+                    <div id="medPhasesList" class="space-y-2"></div>
+                    <button type="button" id="btnAddPhase" class="mt-2 px-2.5 py-1 bg-slate-100 dark:bg-slate-700 rounded-lg text-xs font-semibold cursor-pointer">+ Ajouter une phase</button>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Chaque phase a ses propres heures de prise. Les heures de la phase active s'affichent pour le patient.</p>
                 </div>
 
                 <div>
@@ -408,8 +521,20 @@
         </div>
     </div>
 
+    <!-- Scanner de badge -->
+    <div id="modalBadgeScanner" role="dialog" aria-modal="true" aria-labelledby="badgeScannerTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-sm w-full p-5 shadow-xl border border-slate-200 dark:border-slate-700">
+            <h2 id="badgeScannerTitle" class="text-lg font-bold text-center mb-3">Scanner le badge</h2>
+            <video id="badgeScanVideo" playsinline muted autoplay class="w-full rounded-xl bg-black aspect-square object-cover"></video>
+            <p id="badgeScanStatus" role="status" aria-live="polite" class="text-xs text-slate-500 dark:text-slate-400 text-center mt-2">Placez le QR du badge dans le cadre.</p>
+            <button type="button" id="btnCancelBadgeScan" class="mt-3 w-full px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-sm font-semibold cursor-pointer">Annuler</button>
+        </div>
+    </div>
+
     <!-- Script Engine Link -->
     <script src="scheduleEngine.js"></script>
+    <script src="v5-crypto.js"></script>
+    <script src="v5/qrcode.js"></script>
     <script src="app.js"></script>
     <script src="sw-register.js"></script>
 </body>

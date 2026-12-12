@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="fr" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#059669">
+    <title>Espace praticien - Pilulier Maman</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
+    <meta name="referrer" content="no-referrer">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-full flex flex-col">
+
+    <header class="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm">
+        <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-bold text-xl">🩺</div>
+                <div>
+                    <h1 class="text-xl font-bold tracking-tight">Espace praticien</h1>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">Signature des ajouts — Pilulier Maman</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" id="btnProLock" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold cursor-pointer">🔒 Verrouiller</button>
+                <a href="index.html" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-semibold">Application patient</a>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-2xl w-full mx-auto p-4 space-y-6">
+
+        <!-- Déverrouillage de cet appareil praticien -->
+        <section id="proGate" class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm">
+            <h2 class="text-lg font-bold mb-1">Cet appareil praticien</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                Vos clés privées, votre licence et vos badges restent sur cet appareil, dans un fichier chiffré par votre phrase secrète.
+                L’application patient n’y a pas accès.
+            </p>
+            <form id="proForm" class="space-y-3">
+                <div>
+                    <label for="proPass" class="block text-xs font-semibold mb-1">Phrase secrète</label>
+                    <input type="password" id="proPass" required maxlength="128" autocomplete="current-password"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div id="proConfirmGroup" class="hidden">
+                    <label for="proPassConfirm" class="block text-xs font-semibold mb-1">Confirmez la phrase secrète</label>
+                    <input type="password" id="proPassConfirm" maxlength="128" autocomplete="new-password"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div id="proError" role="alert" class="hidden text-xs text-rose-600 dark:text-rose-400"></div>
+                <button type="submit" id="proSubmit" class="w-full px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 cursor-pointer">Déverrouiller</button>
+            </form>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-3">
+                Utilisez au moins 12 caractères. Sans cette phrase secrète, vos clés ne peuvent pas être récupérées.
+            </p>
+            <p id="proGateMessage" role="status" class="hidden text-xs mt-2"></p>
+        </section>
+
+        <!-- Identité praticien -->
+        <section id="v5IdentityPanel" class="hidden bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h2 class="text-lg font-bold">Identité praticien</h2>
+                <span id="v5StatusPill" class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">Non configurée</span>
+            </div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                Votre clé signe vos approbations et votre badge.
+                <strong>Elle ne quitte jamais cet appareil</strong>, sauf si vous l’exportez vous-même : l’export est chiffré par une phrase de passe et doit être conservé hors ligne.
+            </p>
+            <div id="v5IdentityBody" class="space-y-2"></div>
+            <p id="v5IdentityMessage" class="hidden mt-2"></p>
+
+            <div id="v5LicenseImport" class="hidden mt-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                <label for="v5LicenseInput" class="block text-xs font-semibold mb-1">Coller la licence reçue de votre fournisseur</label>
+                <textarea id="v5LicenseInput" rows="4" spellcheck="false" class="w-full font-mono text-[11px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500" placeholder='{ "v": 1, "typ": "v5-license", … }'></textarea>
+                <div id="v5LicenseError" role="alert" class="hidden text-xs text-rose-600 dark:text-rose-400 mt-1"></div>
+                <div class="flex justify-end gap-2 mt-2">
+                    <button type="button" id="v5LicenseCancel" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 rounded-lg text-xs font-semibold cursor-pointer">Annuler</button>
+                    <button type="button" id="v5LicenseSubmit" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer">Vérifier et enregistrer</button>
+                </div>
+            </div>
+
+            <div id="v5ExportBox" class="hidden mt-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                <p class="text-xs font-semibold mb-1">Fichier de secours chiffré</p>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                    Le fichier sera chiffré par cette phrase de passe (PBKDF2 + AES-GCM, 600 000 itérations).
+                    Gardez la phrase séparément : sans elle, le fichier ne s’ouvre pas.
+                </p>
+                <input type="password" id="v5ExportPass" minlength="12" maxlength="128" autocomplete="new-password" placeholder="Phrase de passe (12 caractères min.)"
+                    class="w-full mb-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs focus:ring-2 focus:ring-emerald-500">
+                <input type="password" id="v5ExportConfirm" minlength="12" maxlength="128" autocomplete="new-password" placeholder="Répétez la phrase de passe"
+                    class="w-full mb-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs focus:ring-2 focus:ring-emerald-500">
+                <div id="v5ExportError" role="alert" class="hidden text-xs text-rose-600 dark:text-rose-400 mt-1"></div>
+                <div class="flex justify-end gap-2 mt-2">
+                    <button type="button" id="v5ExportCancel" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 rounded-lg text-xs font-semibold cursor-pointer">Annuler</button>
+                    <button type="button" id="v5ExportSubmit" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer">Télécharger le fichier</button>
+                </div>
+            </div>
+
+            <div id="v5RestoreBox" class="hidden mt-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                <p class="text-xs font-semibold mb-1">Restaurer une identité</p>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                    Choisissez un fichier de secours chiffré, puis saisissez sa phrase de passe.
+                </p>
+                <input type="file" id="v5RestoreFile" accept="application/json,.json"
+                    class="w-full mb-2 text-xs text-slate-700 dark:text-slate-200">
+                <input type="password" id="v5RestorePass" maxlength="128" autocomplete="current-password" placeholder="Phrase de passe du fichier"
+                    class="w-full mb-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs focus:ring-2 focus:ring-emerald-500">
+                <div id="v5RestoreError" role="alert" class="hidden text-xs text-rose-600 dark:text-rose-400 mt-1"></div>
+                <div class="flex justify-end gap-2 mt-2">
+                    <button type="button" id="v5RestoreCancel" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 rounded-lg text-xs font-semibold cursor-pointer">Annuler</button>
+                    <button type="button" id="v5RestoreSubmit" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer">Restaurer</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Modal Badge Praticien (V5) -->
+    <div id="modalBadge" role="dialog" aria-modal="true" aria-labelledby="badgeTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700 text-center">
+            <h2 id="badgeTitle" class="text-lg font-bold mb-1">Badge praticien</h2>
+            <p id="badgeVerified" class="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-3"></p>
+            <div id="badgeFields" class="space-y-1 text-left mb-3"></div>
+            <canvas id="badgeCanvas" role="img" aria-label="QR code du badge praticien, vérifiable hors ligne" class="mx-auto rounded-lg border border-slate-200 dark:border-slate-600 bg-white"></canvas>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Scannez pour vérifier l’identité et la licence sans connexion.</p>
+            <div class="flex gap-2 mt-4">
+                <button type="button" id="btnBadgeClose" class="flex-1 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm font-semibold cursor-pointer">Fermer</button>
+                <button type="button" id="btnBadgePrint" class="flex-1 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 cursor-pointer">🖨️ Imprimer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal approbation d'une session -->
+    <div id="modalApproval" role="dialog" aria-modal="true" aria-labelledby="approvalModalTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
+            <h2 id="approvalModalTitle" class="text-lg font-bold mb-1">Approuver une session</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                Collez la demande affichée sur l’appareil du patient (elle commence par <code>PM5C.</code>),
+                vérifiez la liste, puis signez avec votre clé sur cet appareil.
+            </p>
+            <label for="approvalClaimInput" class="block text-xs font-semibold mb-1">Demande de signature</label>
+            <textarea id="approvalClaimInput" rows="3" spellcheck="false" class="w-full font-mono text-[11px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"></textarea>
+            <div class="flex justify-end mt-2">
+                <button type="button" id="btnLoadClaim" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer">Afficher la demande</button>
+            </div>
+            <div id="approvalClaimList" class="space-y-1 mt-2 text-xs"></div>
+            <div id="approvalError" role="alert" class="hidden text-xs text-rose-600 dark:text-rose-400 mt-2"></div>
+            <div id="approvalResult" class="hidden mt-3 p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40">
+                <p class="text-xs font-semibold text-emerald-800 dark:text-emerald-200 mb-1">Approbation signée. Collez ce code sur l’appareil du patient.</p>
+                <textarea id="approvalCode" rows="3" readonly spellcheck="false" class="w-full font-mono text-[11px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"></textarea>
+                <div class="flex flex-wrap gap-2 mt-2">
+                    <button type="button" id="btnCopyApprovalCode" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer">Copier le code</button>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 mt-4">
+                <button type="button" id="btnCancelApproval" class="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 rounded-lg text-xs font-semibold cursor-pointer">Fermer</button>
+                <button type="button" id="btnSignApproval" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 cursor-pointer" disabled>Signer l’approbation</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="v5-crypto.js"></script>
+    <script src="v5/qrcode.js"></script>
+    <script src="v5-ui.js"></script>
+    <script src="pro.js"></script>
+</body>
+</html>
