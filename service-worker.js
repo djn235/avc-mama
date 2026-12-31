@@ -1,11 +1,10 @@
-const CACHE_NAME = 'dwaya-v31';
+const CACHE_NAME = 'dwaya-v32';
 const ASSETS_TO_CACHE = [
   './',
   './start.html',
   './index.html',
   './pro.html',
   './legal.html',
-  './showroom.html',
   './pro.js',
   './style.css',
   './ui-prefs.js',
@@ -16,6 +15,11 @@ const ASSETS_TO_CACHE = [
   './v5-ui.js',
   './v5/qrcode.js',
   './sw-register.js',
+  './i18n.js',
+  './medical-records.js',
+  './support.js',
+  './maps.js',
+  './push-notifications.js',
   './icon.svg',
   './manifest.json'
 ];
