@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="fr" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#059669">
+    <title>Pilulier Maman — Vitrine de l’application</title>
+    <meta name="description" content="Pilulier Maman : suivi des prises de médicaments hors ligne, chiffré, sans compte et sans traceur.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
+    <meta name="referrer" content="no-referrer">
+    <link rel="icon" type="image/svg+xml" href="../Web/icon.svg">
+    <link rel="apple-touch-icon" href="../Web/icon.svg">
+    <link rel="manifest" href="../Web/manifest.json">
+    <link rel="stylesheet" href="../Web/style.css">
+    <script src="../Web/ui-prefs.js"></script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-full flex flex-col">
+
+    <header class="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm">
+        <div class="max-w-4xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <span class="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-600 dark:text-emerald-400 text-xl" aria-hidden="true">💊</span>
+                <div>
+                    <h1 class="text-xl font-bold tracking-tight">Pilulier Maman</h1>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">Vitrine de l’application</p>
+                </div>
+            </div>
+            <nav class="flex items-center gap-2 flex-wrap" aria-label="Navigation">
+                <button type="button" data-pref="zoom" aria-pressed="false" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-bold text-sm cursor-pointer" title="Agrandir le texte" aria-label="Agrandir le texte">A+ / A-</button>
+                <button type="button" data-pref="theme" data-pref-glyph aria-pressed="false" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm cursor-pointer" title="Passer au thème sombre" aria-label="Passer au thème sombre">🌙</button>
+                <a href="../Web/start.html" class="nav-link px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Ouvrir l’application</a>
+                <a href="../Web/legal.html" class="nav-link px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-semibold">Informations légales</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-4xl w-full mx-auto p-4 space-y-4">
+
+        <section class="showroom-hero rounded-2xl p-5" aria-labelledby="titre-vitrine">
+            <p class="text-xs font-semibold uppercase tracking-widest text-emerald-700 dark:text-emerald-300">Suivi de traitement, local et hors ligne</p>
+            <h2 id="titre-vitrine" class="text-2xl font-bold mt-2">Le pilulier qui reste dans votre poche</h2>
+            <p class="text-sm mt-2">
+                Pilulier Maman aide une personne et son aidant à suivre un traitement déjà prescrit.
+                L’application reste sur l’appareil : elle fonctionne hors ligne et n’envoie aucune
+                donnée de santé sur Internet.
+            </p>
+            <div class="flex flex-wrap gap-2 mt-3">
+                <span class="showroom-badge">📴 Hors ligne</span>
+                <span class="showroom-badge">🔒 Coffre chiffré</span>
+                <span class="showroom-badge">👤 Sans compte</span>
+                <span class="showroom-badge">🚫 Sans traceur</span>
+            </div>
+            <div class="flex flex-wrap gap-3 mt-4">
+                <a href="../Web/start.html" class="showroom-cta showroom-cta-primary">Ouvrir l’application</a>
+                <a href="#fonctionnalites" class="showroom-cta showroom-cta-secondary">Voir les fonctionnalités</a>
+            </div>
+            <p class="text-xs mt-3 text-slate-500 dark:text-slate-400">
+                Phase de test. Pilulier Maman n’est pas un dispositif médical.
+            </p>
+        </section>
+
+        <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4" aria-labelledby="titre-apercu">
+            <h2 id="titre-apercu" class="text-lg font-bold mb-1">Aperçu des écrans</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Exemples avec des données fictives.</p>
+            <div class="showroom-phones">
+
+                <figure class="m-0">
+                    <div class="showroom-phone">
+                        <div class="showroom-phone-top">
+                            <span>Espace patient</span>
+                            <span>Aujourd’hui</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <div class="showroom-mock-row">
+                                <span class="showroom-mock-name">Metformine 500 mg</span>
+                                <span class="showroom-mock-ok">1/2 pris</span>
+                            </div>
+                            <span class="showroom-mock-muted">08:00 · Avant le repas</span>
+                            <div class="showroom-mock-row">
+                                <span class="showroom-mock-btn">💊 PRENDRE</span>
+                                <span class="showroom-mock-btn showroom-mock-btn-light">⏰ Repousser</span>
+                                <span class="showroom-mock-btn showroom-mock-btn-light">Ignorer</span>
+                            </div>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <div class="showroom-mock-row">
+                                <span class="showroom-mock-name">Amlodipine 5 mg</span>
+                                <span class="showroom-mock-muted">Prévu à 20:00</span>
+                            </div>
+                            <span class="showroom-mock-muted">20:00 · Le soir</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <div class="showroom-mock-row">
+                                <span class="showroom-mock-name">Ibuprofène 400 mg</span>
+                                <span class="showroom-mock-warn">Si besoin</span>
+                            </div>
+                            <span class="showroom-mock-muted">Maximum 3 prises par 24 h</span>
+                        </div>
+                    </div>
+                    <figcaption class="text-xs text-center mt-2 text-slate-500 dark:text-slate-400">
+                        Liste du jour, prise, report et « si besoin ».
+                    </figcaption>
+                </figure>
+
+                <figure class="m-0">
+                    <div class="showroom-phone">
+                        <div class="showroom-phone-top">
+                            <span>Espace aidant</span>
+                            <span>Aujourd’hui</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <span class="showroom-mock-muted">Observance du jour</span>
+                            <span class="text-2xl font-bold">75 %</span>
+                            <span class="showroom-mock-muted">3 prises · 1 repoussée · 0 oubli</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <span class="showroom-mock-name">Vigilance</span>
+                            <span class="showroom-mock-warn">08:00 · Metformine — repoussée</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <span class="showroom-mock-name">Historique</span>
+                            <span class="showroom-mock-muted">08:00 · Metformine — repoussée</span>
+                            <span class="showroom-mock-muted">07:55 · Amlodipine — prise</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <span class="showroom-mock-btn showroom-mock-btn-light">Exporter l’historique (CSV)</span>
+                        </div>
+                    </div>
+                    <figcaption class="text-xs text-center mt-2 text-slate-500 dark:text-slate-400">
+                        Observance, anomalies et historique partagé.
+                    </figcaption>
+                </figure>
+
+                <figure class="m-0">
+                    <div class="showroom-phone">
+                        <div class="showroom-phone-top">
+                            <span>Espace praticien</span>
+                            <span>Licence</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <span class="showroom-mock-name">Dr. Exemple</span>
+                            <span class="showroom-mock-muted">Médecin · Alger</span>
+                            <span class="showroom-mock-ok">✓ Licence vérifiée</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <span class="showroom-mock-name">Badge praticien</span>
+                            <div class="showroom-qr" aria-hidden="true"></div>
+                            <span class="showroom-mock-muted">Le patient scanne le badge une fois.</span>
+                        </div>
+                        <div class="showroom-mock-card">
+                            <span class="showroom-mock-name">Signer un ajout</span>
+                            <span class="showroom-mock-muted">Code PM5A à transmettre au patient.</span>
+                        </div>
+                    </div>
+                    <figcaption class="text-xs text-center mt-2 text-slate-500 dark:text-slate-400">
+                        Clé privée sur l’appareil du praticien, badge et signature.
+                    </figcaption>
+                </figure>
+
+            </div>
+        </section>
+
+        <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4" aria-labelledby="titre-espaces">
+            <h2 id="titre-espaces" class="text-lg font-bold mb-2">Deux espaces, un seul site</h2>
+            <div class="showroom-grid showroom-grid-2">
+                <article class="rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+                    <h3 class="font-bold">👵 Espace patient</h3>
+                    <p class="text-sm mt-1 mb-2">
+                        La personne suit ses médicaments et ses prises du jour. Elle peut aussi remplir
+                        une fiche patient pour les urgences.
+                    </p>
+                    <ul class="showroom-list">
+                        <li>Liste des prises du jour</li>
+                        <li>Prise, annulation, report, oubli</li>
+                        <li>Son, vibration et rappel vocal</li>
+                        <li>Fiche patient et historique</li>
+                    </ul>
+                </article>
+                <article class="rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+                    <h3 class="font-bold">🩺 Espace praticien</h3>
+                    <p class="text-sm mt-1 mb-2">
+                        Le praticien travaille sur son propre appareil. Il crée son identité, sa
+                        licence et son badge, puis signe les ajouts destinés au patient.
+                    </p>
+                    <ul class="showroom-list">
+                        <li>Clé privée gardée sur son appareil</li>
+                        <li>Badge QR à scanner une fois</li>
+                        <li>Signature des ajouts par code PM5A</li>
+                        <li>Licence vérifiée hors ligne</li>
+                    </ul>
+                </article>
+            </div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-3">
+                Le patient n’a besoin d’aucun compte. Le praticien présente son badge : le patient le
+                scanne une fois.
+            </p>
+        </section>
+
+        <section id="fonctionnalites" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4" aria-labelledby="titre-fonctionnalites">
+            <h2 id="titre-fonctionnalites" class="text-lg font-bold mb-2">Ce que fait l’application</h2>
+            <div class="showroom-grid showroom-grid-2">
+                <article class="rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+                    <h3 class="font-bold">⏰ Suivi au quotidien</h3>
+                    <ul class="showroom-list mt-2">
+                        <li>Liste des prises pour la date choisie</li>
+                        <li>Boutons Prendre, Repousser et Ignorer</li>
+                        <li>Marque « En retard » après 30 minutes</li>
+                        <li>Compteur de prises et navigation par date</li>
+                    </ul>
+                </article>
+                <article class="rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+                    <h3 class="font-bold">🗓️ Neuf types de posologie</h3>
+                    <ul class="showroom-list mt-2">
+                        <li>Quotidien, tous les X jours, jours de la semaine</li>
+                        <li>Toutes les X heures, mensuel, cyclique</li>
+                        <li>Dégressif par phases</li>
+                        <li>Si besoin (PRN) et dose unique (STAT)</li>
+                    </ul>
+                </article>
+                <article class="rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+                    <h3 class="font-bold">🤝 Espace aidant</h3>
+                    <ul class="showroom-list mt-2">
+                        <li>Taux d’observance du jour</li>
+                        <li>Liste des reports et des oublis</li>
+                        <li>Historique sur 30 jours, 90 jours ou tout</li>
+                        <li>Export CSV de l’historique</li>
+                    </ul>
+                </article>
+                <article class="rounded-xl border border-slate-200 dark:border-slate-700 p-4">
+                    <h3 class="font-bold">🩺 Signature praticien</h3>
+                    <ul class="showroom-list mt-2">
+                        <li>Demande de signature par code PM5C</li>
+                        <li>Réponse signée par code PM5A</li>
+                        <li>Ajout verrouillé et attribué au praticien</li>
+                        <li>Licence vérifiée hors ligne et liste de révocation</li>
+                    </ul>
+                </article>
+            </div>
+        </section>
+
+        <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4" aria-labelledby="titre-donnees">
+            <h2 id="titre-donnees" class="text-lg font-bold mb-2">Vos données restent sur votre appareil</h2>
+            <ul class="showroom-list">
+                <li>Coffre chiffré avec AES-256-GCM. La clé vient de votre phrase secrète.</li>
+                <li>Aucune donnée de santé n’est envoyée à un serveur. Pas de compte, pas de cookie, pas de traceur.</li>
+                <li>Verrouillage automatique après 5 minutes sans activité.</li>
+                <li>Sauvegarde JSON lisible, à garder en privé. La phrase secrète n’est pas récupérable.</li>
+                <li>Bouton « Réinitialiser tout » avec double confirmation pour tout effacer.</li>
+                <li>Diagnostics techniques sans donnée de santé, exportables pour le support.</li>
+            </ul>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-3">
+                Au premier lancement, un écran d’information demande votre accord avant tout
+                enregistrement. Voir les <a href="../Web/legal.html#confidentialite" class="showroom-link">détails sur la confidentialité</a>.
+            </p>
+        </section>
+
+        <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4" aria-labelledby="titre-hors-ligne">
+            <h2 id="titre-hors-ligne" class="text-lg font-bold mb-2">Hors ligne et sans installation</h2>
+            <ul class="showroom-list">
+                <li>Fonctionne sans connexion après le premier chargement.</li>
+                <li>Zéro script externe, zéro police distante, zéro image distante.</li>
+                <li>Politique de sécurité du contenu stricte.</li>
+                <li>Installation possible depuis le navigateur comme une application.</li>
+            </ul>
+        </section>
+
+        <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4" aria-labelledby="titre-accessibilite">
+            <h2 id="titre-accessibilite" class="text-lg font-bold mb-2">Accessibilité</h2>
+            <p class="text-sm mb-2">
+                L’application propose un thème sombre, un bouton d’agrandissement du texte, des
+                contours de focus visibles et le respect des réglages du système (animations et
+                contraste).
+            </p>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+                Aucun audit formel d’accessibilité n’a encore été fait. L’objectif visé est
+                WCAG 2.2 niveau AA. Pour signaler un problème :
+                <a href="mailto:Nassim.zoghbi@gmail.com" class="showroom-link">Nassim.zoghbi@gmail.com</a>.
+            </p>
+        </section>
+
+        <section class="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 p-4" aria-labelledby="titre-limites">
+            <h2 id="titre-limites" class="text-lg font-bold mb-2 text-rose-800 dark:text-rose-300">À savoir</h2>
+            <ul class="showroom-list">
+                <li>L’application n’est pas un dispositif médical.</li>
+                <li>Elle ne pose pas de diagnostic, ne calcule pas de dose et ne vérifie pas les interactions.</li>
+                <li>Elle ne remplace ni l’ordonnance, ni la notice, ni le pharmacien, ni le médecin.</li>
+                <li>Une phrase secrète oubliée ne peut pas être récupérée.</li>
+                <li>Un appareil déverrouillé ou prêté peut exposer les données affichées.</li>
+            </ul>
+            <p class="text-sm mt-3">
+                En cas de malaise, de douleur forte, de difficulté à respirer ou de doute sur une
+                dose, appelez immédiatement les urgences. En Algérie : SAMU 14 ou 1021.
+            </p>
+        </section>
+
+        <section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4" aria-labelledby="titre-licence">
+            <h2 id="titre-licence" class="text-lg font-bold mb-2">Licence praticien</h2>
+            <p class="text-sm mb-2">
+                La licence praticien est délivrée sur demande par l’éditeur. Elle est vérifiée hors
+                ligne dans l’application, et sa durée est annoncée avant tout paiement. Il n’y a pas
+                de prélèvement automatique.
+            </p>
+            <p class="text-sm">
+                Pour toute demande :
+                <a href="mailto:Nassim.zoghbi@gmail.com" class="showroom-link">Nassim.zoghbi@gmail.com</a>.
+                Voir les <a href="../Web/legal.html#licences" class="showroom-link">conditions de licence et de remboursement</a>.
+            </p>
+        </section>
+
+        <p class="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
+            Vitrine du 15 décembre 2026.
+            <a href="../Web/start.html" class="showroom-link">Ouvrir l’application</a> ·
+            <a href="../Web/legal.html" class="showroom-link">Informations légales</a>
+        </p>
+    </main>
+
+</body>
+</html>
