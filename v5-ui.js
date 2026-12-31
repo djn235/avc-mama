@@ -291,7 +291,7 @@
         }
 
         const payload = {
-            app: 'Pilulier Maman',
+            app: 'Dwaya',
             version: '5',
             typ: 'v5-clinician-export',
             exportedAt: new Date().toISOString(),
@@ -310,7 +310,7 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `Pilulier_Maman_Identite_chiffree_${new Date().toISOString().split('T')[0]}.json`;
+            a.download = `Dwaya_Identite_chiffree_${new Date().toISOString().split('T')[0]}.json`;
             a.click();
             window.setTimeout(() => URL.revokeObjectURL(url), 60000);
             if (ui.exportPass) ui.exportPass.value = '';
@@ -383,7 +383,7 @@
             return;
         }
         if (V5.validateIdentityExportRecord(record) !== null) {
-            setRestoreError('Ce fichier n’est pas un export d’identité chiffré de Pilulier Maman.');
+            setRestoreError('Ce fichier n’est pas un export d’identité chiffré de Dwaya.');
             return;
         }
 
@@ -620,7 +620,7 @@
         }
 
         const payload = {
-            app: 'Pilulier Maman',
+            app: 'Dwaya',
             v: 5,
             typ: 'v5-license-request',
             pubKey: identity.pubKey,
@@ -737,8 +737,8 @@
     /* Badge                                                              */
     /* ------------------------------------------------------------------ */
 
-    function drawQr(canvas, text) {
-        const qr = global.qrcode(0, 'M');
+    function drawQr(canvas, text, level) {
+        const qr = global.qrcode(0, level || 'M');
         qr.addData(text);
         qr.make();
 
@@ -772,10 +772,19 @@
      * Le QR du badge porte un lien quand l'application est servie en http(s) :
      * l'appareil photo natif d'iOS et d'Android reconnaît le lien et ouvre
      * l'application, ce qui évite d'embarquer un décodeur QR dans la page.
-     * En `file://` (développement), le code brut PM5B. reste utilisé.
+     * En `file://` (développement), le code brut reste utilisé.
+     *
+     * Le badge affiché contient une clé de session éphémère (15 minutes) :
+     * le patient peut signer les entrées avec un seul scan. Un badge imprimé
+     * ne contient que l'identité (PM5B.) et n'autorise aucune signature.
      */
-    function badgeQrPayload(license) {
-        const encoded = V5.encodeBadge(license);
+    async function badgeQrPayload(license, identity) {
+        let encoded;
+        try {
+            encoded = await V5.createSessionBadge(license, identity.privateJwk);
+        } catch (_) {
+            encoded = V5.encodeBadge(license);
+        }
         try {
             if (global.location && /^https?:$/.test(global.location.protocol)) {
                 return global.location.origin + global.location.pathname + '#badge=' + encoded;
@@ -784,8 +793,9 @@
         return encoded;
     }
 
-    function openBadge() {
+    async function openBadge() {
         const license = host.getLicense();
+        const identity = host.getIdentity();
         if (!license || !ui.badgeCanvas) return;
         const status = host.getLicenseStatus();
 
@@ -810,9 +820,21 @@
                 : 'text-xs font-semibold text-amber-700 dark:text-amber-300';
         }
 
-        if (!drawQr(ui.badgeCanvas, badgeQrPayload(license))) {
+        let payload;
+        try {
+            payload = await badgeQrPayload(license, identity);
+        } catch (_) {
             setMessage('Rendu du QR impossible sur cet appareil.', true);
             return;
+        }
+        if (!drawQr(ui.badgeCanvas, payload, 'L')) {
+            setMessage('Rendu du QR impossible sur cet appareil.', true);
+            return;
+        }
+        if (ui.badgeHint) {
+            ui.badgeHint.textContent = identity
+                ? 'Scan unique : le patient ouvre une session de signature valable 15 minutes. Ne montrez ce QR qu’à la personne concernée.'
+                : 'Scannez pour vérifier l’identité et la licence sans connexion.';
         }
         host.openModal(ui.modalBadge);
     }
@@ -981,6 +1003,13 @@
         if (ui.btnBadgeClose) ui.btnBadgeClose.onclick = () => host.closeModal(ui.modalBadge);
         if (ui.btnBadgePrint) {
             ui.btnBadgePrint.onclick = () => {
+                // Un badge imprimé ne doit jamais contenir de clé de session :
+                // il ne porte que l'identité et la licence (PM5B.).
+                const license = host.getLicense();
+                if (license && ui.badgeCanvas) {
+                    drawQr(ui.badgeCanvas, V5.encodeBadge(license), 'M');
+                    if (ui.badgeHint) ui.badgeHint.textContent = 'Badge imprimé : identité et licence seulement, aucune autorisation de signature.';
+                }
                 document.body.classList.add('print-badge');
                 const cleanup = () => document.body.classList.remove('print-badge');
                 window.addEventListener('afterprint', cleanup, { once: true });
@@ -988,6 +1017,8 @@
                     window.print();
                 } finally {
                     window.setTimeout(cleanup, 1500);
+                    // Rétablit un badge vivant (nouvelle clé de session) après l'impression.
+                    window.setTimeout(() => { if (license) openBadge(); }, 1600);
                 }
             };
         }
@@ -1012,6 +1043,7 @@
         ui.badgeCanvas = $('badgeCanvas');
         ui.badgeFields = $('badgeFields');
         ui.badgeVerified = $('badgeVerified');
+        ui.badgeHint = $('badgeHint');
         ui.btnBadgeClose = $('btnBadgeClose');
         ui.btnBadgePrint = $('btnBadgePrint');
         ui.modalApproval = $('modalApproval');

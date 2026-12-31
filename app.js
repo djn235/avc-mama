@@ -126,16 +126,16 @@ class SoundFX {
     static ensureActive() {
         if (!this.ctx) this.init();
         if (this.ctx && this.ctx.state === 'suspended') {
-            this.ctx.resume().catch(() => {});
+            this.ctx.resume().catch(() => recordDiagnostic('audio_resume_failed'));
         }
     }
 
     static playTone(freq, type = 'sine', duration = 0.15, delay = 0, gainVal = 0.1) {
         try {
             this.init();
-            if (!this.ctx) return;
+            if (!this.ctx) { recordDiagnostic('audio_playback_failed'); return; }
             if (this.ctx.state === 'suspended') {
-                this.ctx.resume();
+                this.ctx.resume().catch(() => recordDiagnostic('audio_resume_failed'));
             }
             const osc = this.ctx.createOscillator();
             const gain = this.ctx.createGain();
@@ -147,7 +147,7 @@ class SoundFX {
             gain.connect(this.ctx.destination);
             osc.start(this.ctx.currentTime + delay);
             osc.stop(this.ctx.currentTime + delay + duration);
-        } catch (_) {}
+        } catch (_) { recordDiagnostic('audio_playback_failed'); }
     }
 
     static playTakeSuccess() {
@@ -188,7 +188,7 @@ const DIAGNOSTICS_STORAGE_KEY = 'pilulier_diagnostics';
 const DIAGNOSTIC_CODES = new Set([
     'storage_init_failed', 'notification_permission_failed', 'master_pin_change_failed',
     'vault_unlock_failed', 'backup_import_failed', 'vault_persist_failed', 'speech_reminder_failed',
-    'offline_support_unavailable'
+    'offline_support_unavailable', 'audio_playback_failed', 'audio_resume_failed', 'vibration_failed'
 ]);
 let inMemoryDiagnostics = [];
 
@@ -207,6 +207,15 @@ function recordDiagnostic(code) {
     try { window.localStorage.setItem(DIAGNOSTICS_STORAGE_KEY, JSON.stringify(inMemoryDiagnostics)); } catch (_) {}
 }
 
+function vibrate(pattern) {
+    if (!('vibrate' in navigator)) return;
+    try {
+        if (navigator.vibrate(pattern) === false) recordDiagnostic('vibration_failed');
+    } catch (_) {
+        recordDiagnostic('vibration_failed');
+    }
+}
+
 function exportDiagnostics() {
     let entries = inMemoryDiagnostics;
     try {
@@ -222,7 +231,7 @@ function exportDiagnostics() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Diagnostics_Pilulier_Maman_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `Diagnostics_Dwaya_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -251,8 +260,46 @@ const ALLOWED_SPECIALTIES = new Set([
     'Gastrologue'
 ]);
 const ALLOWED_BACKUP_KEYS = new Set([
-    'app', 'version', 'exportedAt', 'medications', 'logs', 'archivedMedications', 'practitioners'
+    'app', 'version', 'exportedAt', 'medications', 'logs', 'archivedMedications', 'practitioners', 'patientProfile'
 ]);
+
+/* Pastilles : formes et couleurs reconnues, choisies par le patient. */
+const PILL_COLORS = Object.freeze({
+    white: '#f8fafc',
+    yellow: '#facc15',
+    orange: '#fb923c',
+    red: '#ef4444',
+    blue: '#3b82f6',
+    green: '#22c55e',
+    pink: '#f472b6',
+    brown: '#a16207',
+    purple: '#a855f7'
+});
+const PILL_SHAPES = Object.freeze(['round', 'oval', 'capsule']);
+const PILL_AUTO_ORDER = Object.keys(PILL_COLORS);
+
+const EMPTY_PATIENT_PROFILE = Object.freeze({
+    name: '', birthDate: '', bloodGroup: '', allergies: '',
+    contactName: '', contactPhone: '', doctor: ''
+});
+const BLOOD_GROUPS = new Set(['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']);
+
+/** Fiche patient : texte libre borné, date valide, groupe sanguin connu. */
+function sanitizePatientProfile(raw) {
+    const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const text = (value, max) => typeof value === 'string' && !hasDisallowedControlChars(value)
+        ? value.trim().slice(0, max)
+        : '';
+    return {
+        name: text(source.name, 80),
+        birthDate: isValidIsoDateStr(source.birthDate) ? (source.birthDate || '') : '',
+        bloodGroup: BLOOD_GROUPS.has(source.bloodGroup) ? source.bloodGroup : '',
+        allergies: text(source.allergies, 300),
+        contactName: text(source.contactName, 80),
+        contactPhone: text(source.contactPhone, 40),
+        doctor: text(source.doctor, 120)
+    };
+}
 const MAX_ARCHIVED_MEDICATIONS = 100;
 const MAX_IMPORT_PRACTITIONERS = 50;
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -323,6 +370,10 @@ const AppState = {
     practitioners: [],
     // Session courte ouverte par un badge : les ajouts de la session sont verrouillés.
     medicationSession: null,
+    // Clé de session éphémère lue dans le badge : autorise la signature en un geste.
+    sessionSigningKey: null,
+    // Fiche patient (identité déclarée), chiffrée avec le reste du coffre.
+    patientProfile: { ...EMPTY_PATIENT_PROFILE },
     // Badge reçu par lien (caméra du téléphone), appliqué après déverrouillage.
     pendingBadge: null,
     // V5 : métadonnées du coffre (horloge, liste de révocation).
@@ -419,8 +470,17 @@ const el = {
     medTimesGroup: document.getElementById('medTimesGroup'),
     medTimes: document.getElementById('medTimes'),
     medSpecialty: document.getElementById('medSpecialty'),
+    medPillColor: document.getElementById('medPillColor'),
+    medPillShape: document.getElementById('medPillShape'),
+    medPillPreview: document.getElementById('medPillPreview'),
     filterSpecialty: document.getElementById('filterSpecialty'),
     medInstructions: document.getElementById('medInstructions'),
+    btnSignSession: document.getElementById('btnSignSession'),
+    btnOpenPatientId: document.getElementById('btnOpenPatientId'),
+    modalPatientId: document.getElementById('modalPatientId'),
+    formPatientId: document.getElementById('formPatientId'),
+    patientIdCanvas: document.getElementById('patientIdCanvas'),
+    patientIdMessage: document.getElementById('patientIdMessage'),
     btnOpenAddMed: document.getElementById('btnOpenAddMed'),
     btnCancelMedForm: document.getElementById('btnCancelMedForm'),
     modalChangePin: document.getElementById('modalChangePin'),
@@ -436,6 +496,7 @@ const el = {
     btnPrintPrescription: document.getElementById('btnPrintPrescription'),
     btnExportHistoryCsv: document.getElementById('btnExportHistoryCsv'),
     btnExportDiagnostics: document.getElementById('btnExportDiagnostics'),
+    btnCaregiverSummary: document.getElementById('btnCaregiverSummary'),
     btnResetAllData: document.getElementById('btnResetAllData')
 };
 
@@ -449,6 +510,18 @@ function isEmbeddedInFrame() {
 
 // Initialize Application
 document.addEventListener('DOMContentLoaded', () => {
+    // Loi 18-07, art. 7 et 32 : rien n'est collecté avant l'accord de la personne.
+    // L'écran d'accord est affiché par consent.js et bloque l'application.
+    if (window.PMConsent && !window.PMConsent.hasConsent()) {
+        window.PMConsent.onAccept(() => {
+            try { startApp(); } catch (error) { console.error(error); }
+        });
+        return;
+    }
+    startApp();
+});
+
+function startApp() {
     if (isEmbeddedInFrame()) {
         AppState.framedBlocked = true;
         if (el.lockedVaultBanner) {
@@ -457,7 +530,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const heading = el.lockedVaultBanner.querySelector('h2, h3');
             const message = el.lockedVaultBanner.querySelector('p');
             if (heading) heading.textContent = 'Affichage intégré bloqué par sécurité';
-            if (message) message.textContent = 'Pour protéger vos données de santé contre le détournement de clic, ouvrez Pilulier Maman directement dans son propre onglet.';
+            if (message) message.textContent = 'Pour protéger vos données de santé contre le détournement de clic, ouvrez Dwaya directement dans son propre onglet.';
             if (el.btnUnlockVault) el.btnUnlockVault.disabled = true;
             if (el.cryptoStatus) el.cryptoStatus.disabled = true;
             if (el.btnSwitchRole) el.btnSwitchRole.disabled = true;
@@ -494,7 +567,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const unlockAudio = () => SoundFX.ensureActive();
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
     window.addEventListener('keydown', unlockAudio, { passive: true });
-});
+}
 
 function startIdleMonitor() {
     const touchActivity = () => {
@@ -572,9 +645,15 @@ function setupStorageSync() {
 }
 
 function setupThemeAndZoom() {
+    // ui-prefs.js applique et enregistre les réglages sur toutes les pages.
+    if (window.PMPrefs) {
+        window.PMPrefs.sync();
+        return;
+    }
+
+    // Secours si ui-prefs.js n'est pas chargé.
     if (storageGet('theme') === 'dark') {
         document.documentElement.classList.add('dark');
-        if (el.btnThemeToggle) el.btnThemeToggle.textContent = '☀️';
     }
     if (storageGet('font_zoom') === 'true') {
         document.documentElement.classList.add('font-zoom-active');
@@ -746,7 +825,7 @@ function checkDueMedications() {
                 AppState.alertedDoses.add(alertKey);
                 SoundFX.playAlert();
                 if ('Notification' in window && Notification.permission === 'granted') {
-                    new Notification("💊 Rappel Pilulier Maman", {
+                    new Notification("💊 Rappel Dwaya", {
                         body: `Une prise est prévue à ${dose.time}. Ouvrez l'application pour consulter le détail.`,
                         icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💊</text></svg>"
                     });
@@ -907,7 +986,9 @@ function lockVault() {
     AppState.archivedMedications = [];
     AppState.practitioners = [];
     AppState.medicationSession = null;
+    AppState.sessionSigningKey = null;
     AppState.pendingBadge = null;
+    AppState.patientProfile = { ...EMPTY_PATIENT_PROFILE };
     try { closeBadgeScanner(); } catch (_) {}
     AppState.meta = null;
     AppState.persistedSnapshot = null;
@@ -1070,6 +1151,7 @@ function setupEventListeners() {
         el.btnExportJson.onclick = () => exportVaultJson();
     }
     if (el.btnExportDiagnostics) el.btnExportDiagnostics.onclick = () => exportDiagnostics();
+    if (el.btnCaregiverSummary) el.btnCaregiverSummary.onclick = () => exportCaregiverSummary();
     if (el.btnResetAllData) el.btnResetAllData.onclick = () => resetAllUserData();
 
     if (el.inputImportJson) {
@@ -1256,6 +1338,48 @@ function setupEventListeners() {
         el.btnScanBadge.onclick = () => { openBadgeScanner(); };
     }
 
+    if (el.btnSignSession) {
+        el.btnSignSession.onclick = async () => {
+            el.btnSignSession.disabled = true;
+            try { await signSessionEntries(); } finally { el.btnSignSession.disabled = false; }
+        };
+    }
+
+    if (el.btnOpenPatientId) {
+        el.btnOpenPatientId.onclick = () => {
+            if (!AppState.isUnlocked) return;
+            fillPatientIdForm();
+            refreshPatientIdQr();
+            openModal(el.modalPatientId);
+        };
+    }
+
+    if (el.formPatientId) {
+        el.formPatientId.onsubmit = async (e) => {
+            e.preventDefault();
+            await savePatientIdForm();
+        };
+    }
+
+    const btnPatientIdClose = document.getElementById('btnPatientIdClose');
+    if (btnPatientIdClose) {
+        btnPatientIdClose.onclick = () => closeModal(el.modalPatientId);
+    }
+
+    const btnPatientIdPrint = document.getElementById('btnPatientIdPrint');
+    if (btnPatientIdPrint) {
+        btnPatientIdPrint.onclick = () => {
+            document.body.classList.add('print-patient-id');
+            const cleanup = () => document.body.classList.remove('print-patient-id');
+            window.addEventListener('afterprint', cleanup, { once: true });
+            try { window.print(); } finally { window.setTimeout(cleanup, 1500); }
+        };
+    }
+
+    if (el.medPillColor) el.medPillColor.onchange = updatePillPreview;
+    if (el.medPillShape) el.medPillShape.onchange = updatePillPreview;
+    if (el.medName) el.medName.oninput = updatePillPreview;
+
     if (el.btnCancelBadgeScan) {
         el.btnCancelBadgeScan.onclick = () => { closeBadgeScanner(); };
     }
@@ -1359,20 +1483,21 @@ function exportVaultJson() {
     if (!AppState.isUnlocked) return;
     if (!window.confirm('Cette sauvegarde JSON contient vos médicaments, votre historique, vos entrées archivées et vos praticiens en texte lisible. Enregistrez-la uniquement dans un emplacement privé. Continuer ?')) return;
     const backupData = {
-        app: "Pilulier Maman",
+        app: "Dwaya",
         version: "2.2",
         exportedAt: new Date().toISOString(),
         medications: AppState.medications,
         logs: AppState.logs,
         archivedMedications: AppState.archivedMedications.slice(0, MAX_ARCHIVED_MEDICATIONS),
-        practitioners: AppState.practitioners
+        practitioners: AppState.practitioners,
+        patientProfile: AppState.patientProfile
     };
     const jsonStr = JSON.stringify(backupData, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Pilulier_Maman_Sauvegarde_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `Dwaya_Sauvegarde_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -1399,6 +1524,8 @@ function sanitizeImportedMedication(med) {
     if (med.dosage !== undefined && (typeof med.dosage !== 'string' || med.dosage.length > 80 || hasDisallowedControlChars(med.dosage))) return null;
     if (med.specialty !== undefined && (typeof med.specialty !== 'string' || !ALLOWED_SPECIALTIES.has(med.specialty.trim()))) return null;
     if (med.instructions !== undefined && (typeof med.instructions !== 'string' || med.instructions.length > 500 || hasDisallowedControlChars(med.instructions))) return null;
+    if (med.pillColor !== undefined && med.pillColor !== 'auto' && !Object.prototype.hasOwnProperty.call(PILL_COLORS, med.pillColor)) return null;
+    if (med.pillShape !== undefined && med.pillShape !== 'auto' && !PILL_SHAPES.includes(med.pillShape)) return null;
     if (med.timing !== undefined && (!med.timing || typeof med.timing !== 'object' || Array.isArray(med.timing))) return null;
     if (med.schedule !== undefined && (!med.schedule || typeof med.schedule !== 'object' || Array.isArray(med.schedule))) return null;
 
@@ -1495,6 +1622,8 @@ function sanitizeImportedMedication(med) {
         id: med.id.trim(),
         name: med.name.trim().slice(0, 120),
         dosage: (med.dosage || '').trim().slice(0, 80),
+        pillColor: med.pillColor || 'auto',
+        pillShape: med.pillShape || 'auto',
         specialty: (med.specialty ? med.specialty.trim() : 'Autres-Généraliste'),
         instructions: (med.instructions || '').trim().slice(0, 500),
         frequency,
@@ -1639,8 +1768,9 @@ async function importVaultJson(file) {
             alert('Format invalide : propriétés inattendues dans la sauvegarde JSON.');
             return;
         }
-        if (data.app !== undefined && data.app !== 'Pilulier Maman') {
-            alert('Format invalide : cette sauvegarde ne provient pas de Pilulier Maman.');
+        const ALLOWED_APP_NAMES = new Set(['Dwaya', 'Pilulier Maman']);
+        if (data.app !== undefined && !ALLOWED_APP_NAMES.has(data.app)) {
+            alert('Format invalide : cette sauvegarde ne provient pas de Dwaya.');
             return;
         }
         const rawLogs = Array.isArray(data.logs) ? data.logs : [];
@@ -1656,6 +1786,10 @@ async function importVaultJson(file) {
         const rawPractitioners = Array.isArray(data.practitioners) ? data.practitioners : [];
         if (data.practitioners !== undefined && !Array.isArray(data.practitioners)) {
             alert('Format invalide : la liste des praticiens doit être une liste.');
+            return;
+        }
+        if (data.patientProfile !== undefined && (!data.patientProfile || typeof data.patientProfile !== 'object' || Array.isArray(data.patientProfile))) {
+            alert('Format invalide : la fiche patient doit être un objet.');
             return;
         }
         if (data.medications.length > MAX_IMPORT_MEDICATIONS || rawLogs.length > MAX_IMPORT_LOGS
@@ -1687,6 +1821,15 @@ async function importVaultJson(file) {
         let nextLogs = cloneVaultData().logs;
         let nextArchived = cloneVaultData().archivedMedications;
         let nextPractitioners = cloneVaultData().practitioners;
+        let nextProfile = cloneVaultData().patientProfile;
+        const incomingProfile = sanitizePatientProfile(data.patientProfile);
+        const hasIncomingProfile = Object.values(incomingProfile).some(Boolean);
+        if (hasIncomingProfile) {
+            nextProfile = merge
+                ? Object.fromEntries(Object.keys(EMPTY_PATIENT_PROFILE).map(key =>
+                    [key, incomingProfile[key] || nextProfile[key] || '']))
+                : incomingProfile;
+        }
         if (merge) {
             sanitizedMedications.forEach(newM => {
                 const idx = nextMedications.findIndex(m => m.id === newM.id);
@@ -1737,6 +1880,7 @@ async function importVaultJson(file) {
         AppState.logs = nextLogs;
         AppState.archivedMedications = nextArchived.slice(0, MAX_ARCHIVED_MEDICATIONS);
         AppState.practitioners = nextPractitioners;
+        AppState.patientProfile = sanitizePatientProfile(nextProfile);
         if (!await persistVault()) return;
         renderAll();
         alert("Sauvegarde importée avec succès !");
@@ -1792,7 +1936,50 @@ function exportHistoryCsv() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Historique_Pilulier_Maman_${fileDate}.csv`;
+    a.download = `Historique_Dwaya_${fileDate}.csv`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function exportCaregiverSummary() {
+    if (!AppState.isUnlocked) {
+        alert("Veuillez d'abord déverrouiller l'application.");
+        return;
+    }
+    const lines = [];
+    lines.push('Dwaya — Résumé pour l\'aidant familial');
+    lines.push('Généré le ' + new Date().toLocaleString('fr-FR'));
+    lines.push('');
+    lines.push('Médicaments (' + AppState.medications.length + ')');
+    lines.push('----------------------------------------');
+    AppState.medications.forEach(med => {
+        lines.push('- ' + (med.name || '') + ' — ' + (med.dosage || '') +
+            (med.times && med.times.length ? ' — ' + med.times.join(', ') : ''));
+        if (med.attribution && med.attribution.holder) {
+            lines.push('  Ajouté par : ' + med.attribution.holder);
+        }
+    });
+    lines.push('');
+    lines.push('Prises du jour');
+    lines.push('----------------------------------------');
+    const todayKey = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date()) : new Date().toISOString().split('T')[0];
+    const todayLogs = (AppState.logs || []).filter(l => (l.dateKey || '') === todayKey);
+    if (todayLogs.length === 0) {
+        lines.push('Aucune prise enregistrée aujourd\'hui.');
+    } else {
+        todayLogs.forEach(l => {
+            const t = new Date(l.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            lines.push(t + ' — ' + (l.medName || '') + ' — ' + (l.action || ''));
+        });
+    }
+    lines.push('');
+    lines.push('Ce résumé est en lecture seule. Il ne remplace pas une ordonnance.');
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Resume_aidant_Dwaya_' + new Date().toISOString().split('T')[0] + '.txt';
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -1802,7 +1989,7 @@ async function resetAllUserData() {
         alert("Veuillez d'abord déverrouiller l'application.");
         return;
     }
-    const confirm1 = window.confirm("ATTENTION : Cette action va effacer définitivement l'ensemble de vos ordonnances, historiques et coffre chiffré de cet appareil.\n\nÊtes-vous absolument certain de vouloir tout réinitialiser ?");
+    const confirm1 = window.confirm("ATTENTION : Cette action va effacer définitivement l'ensemble de vos médicaments, historiques et coffre chiffré de cet appareil.\n\nÊtes-vous absolument certain de vouloir tout réinitialiser ?");
     if (!confirm1) return;
     const promptVal = window.prompt("Pour confirmer la suppression définitive de toutes les données, veuillez saisir 'SUPPRIMER' en majuscules :");
     if (promptVal !== 'SUPPRIMER') {
@@ -1814,6 +2001,8 @@ async function resetAllUserData() {
         localStorage.removeItem('pilulier_diagnostics');
         localStorage.removeItem('encrypted_vault');
         localStorage.removeItem('vault_salt');
+        // La remise à zéro efface aussi l'accord : il sera redemandé au prochain lancement.
+        if (window.PMConsent) window.PMConsent.withdraw();
         resetAuthLockoutState();
         AppState.medications = [];
         AppState.logs = [];
@@ -1838,6 +2027,7 @@ async function persistVault(keyInstance = AppState.activeKey, saltInstance = App
         logs: AppState.logs,
         archivedMedications: AppState.archivedMedications,
         practitioners: AppState.practitioners,
+        patientProfile: AppState.patientProfile,
         meta: AppState.meta
     };
     try {
@@ -1874,6 +2064,7 @@ function cloneVaultData(data = {
     logs: AppState.logs,
     archivedMedications: AppState.archivedMedications,
     practitioners: AppState.practitioners,
+    patientProfile: AppState.patientProfile,
     meta: AppState.meta
 }) {
     return JSON.parse(JSON.stringify(data));
@@ -1890,6 +2081,162 @@ function cloneVaultData(data = {
 /** Durée d'une session ouverte par un badge : au-delà, les ajouts redeviennent patient. */
 const PRACTITIONER_SESSION_MS = 20 * 60 * 1000;
 const ROLE_LABELS = { doctor: 'Médecin', pharmacist: 'Pharmacien' };
+
+/* ------------------------------------------------------------------ */
+/* Pastilles : repère visuel pour reconnaître le médicament             */
+/* ------------------------------------------------------------------ */
+
+/** Choisit une couleur stable à partir du nom quand le patient n'a rien choisi. */
+function pillColorKey(med) {
+    if (med && Object.prototype.hasOwnProperty.call(PILL_COLORS, med.pillColor)) return med.pillColor;
+    const name = String(med && med.name || '');
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+    return PILL_AUTO_ORDER[hash % PILL_AUTO_ORDER.length];
+}
+
+function pillShapeKey(med) {
+    return med && PILL_SHAPES.includes(med.pillShape) ? med.pillShape : 'round';
+}
+
+/** Petit SVG de pastille, sans texte : le nom reste lisible à côté. */
+function pillIcon(med, size) {
+    const dimension = size === 'lg' ? 34 : 24;
+    const color = PILL_COLORS[pillColorKey(med)];
+    const shape = pillShapeKey(med);
+    const span = document.createElement('span');
+    span.className = 'pill-icon' + (size === 'lg' ? ' pill-icon-lg' : '');
+    span.setAttribute('aria-hidden', 'true');
+
+    let drawing;
+    if (shape === 'capsule') {
+        drawing = `<rect x="3" y="9" width="18" height="6" rx="3" fill="${color}" stroke="#334155" stroke-width="1"/>
+            <path d="M12 9v6" stroke="#334155" stroke-width="1"/>
+            <path d="M4.5 12h6" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/>`;
+    } else if (shape === 'oval') {
+        drawing = `<ellipse cx="12" cy="12" rx="9" ry="5.5" fill="${color}" stroke="#334155" stroke-width="1"/>
+            <path d="M4 12h16" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1"/>`;
+    } else {
+        drawing = `<circle cx="12" cy="12" r="8" fill="${color}" stroke="#334155" stroke-width="1"/>
+            <path d="M6.5 12h11" stroke="#334155" stroke-opacity="0.55" stroke-width="1"/>`;
+    }
+    span.innerHTML = `<svg viewBox="0 0 24 24" width="${dimension}" height="${dimension}" aria-hidden="true">${drawing}</svg>`;
+    return span;
+}
+
+/** Aperçu dans le formulaire, mis à jour à chaque changement de couleur/forme. */
+function updatePillPreview() {
+    if (!el.medPillPreview) return;
+    el.medPillPreview.textContent = '';
+    el.medPillPreview.appendChild(pillIcon({
+        name: el.medName ? el.medName.value : '',
+        pillColor: el.medPillColor ? el.medPillColor.value : 'auto',
+        pillShape: el.medPillShape ? el.medPillShape.value : 'auto'
+    }, 'lg'));
+}
+
+/* ------------------------------------------------------------------ */
+/* Fiche patient et QR d'identité                                      */
+/* ------------------------------------------------------------------ */
+
+const PATIENT_ID_PREFIX = 'PMID.';
+
+function patientProfilePayload(profile) {
+    const data = {
+        v: 1,
+        typ: 'v5-patient-id',
+        ...profile,
+        updatedAt: new Date().toISOString()
+    };
+    return PATIENT_ID_PREFIX + V5Crypto.b64uFromBytes(new TextEncoder().encode(JSON.stringify(data)));
+}
+
+function drawSimpleQr(canvas, text, level) {
+    if (!canvas || typeof window.qrcode !== 'function') return false;
+    const qr = window.qrcode(0, level || 'M');
+    qr.addData(text);
+    qr.make();
+    const count = qr.getModuleCount();
+    const margin = 4;
+    const scale = Math.max(2, Math.floor(420 / (count + margin * 2)));
+    const size = (count + margin * 2) * scale;
+    canvas.width = size;
+    canvas.height = size;
+    canvas.style.width = '100%';
+    canvas.style.maxWidth = '240px';
+    canvas.style.height = 'auto';
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#000000';
+    for (let row = 0; row < count; row++) {
+        for (let col = 0; col < count; col++) {
+            if (qr.isDark(row, col)) {
+                ctx.fillRect((col + margin) * scale, (row + margin) * scale, scale, scale);
+            }
+        }
+    }
+    return true;
+}
+
+function fillPatientIdForm() {
+    const profile = AppState.patientProfile || EMPTY_PATIENT_PROFILE;
+    const setValue = (id, value) => {
+        const input = document.getElementById(id);
+        if (input) input.value = value || '';
+    };
+    setValue('patientIdName', profile.name);
+    setValue('patientIdBirth', profile.birthDate);
+    setValue('patientIdBlood', profile.bloodGroup);
+    setValue('patientIdAllergies', profile.allergies);
+    setValue('patientIdContactName', profile.contactName);
+    setValue('patientIdContactPhone', profile.contactPhone);
+    setValue('patientIdDoctor', profile.doctor);
+}
+
+function refreshPatientIdQr() {
+    const profile = AppState.patientProfile || EMPTY_PATIENT_PROFILE;
+    if (el.patientIdMessage) {
+        el.patientIdMessage.textContent = Object.values(profile).some(Boolean)
+            ? 'Le QR contient votre nom, votre date de naissance, vos allergies et un contact d’urgence.'
+            : 'Remplissez la fiche, puis enregistrez pour créer le QR.';
+        el.patientIdMessage.className = 'text-[11px] text-slate-500 dark:text-slate-400 mt-2';
+    }
+    if (!el.patientIdCanvas) return;
+    if (!Object.values(profile).some(Boolean)) {
+        const ctx = el.patientIdCanvas.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, el.patientIdCanvas.width, el.patientIdCanvas.height);
+        return;
+    }
+    drawSimpleQr(el.patientIdCanvas, patientProfilePayload(profile), 'L');
+}
+
+async function savePatientIdForm() {
+    if (!AppState.isUnlocked) return;
+    const read = (id, max) => {
+        const input = document.getElementById(id);
+        return input ? input.value.trim().slice(0, max) : '';
+    };
+    const profile = sanitizePatientProfile({
+        name: read('patientIdName', 80),
+        birthDate: read('patientIdBirth', 10),
+        bloodGroup: read('patientIdBlood', 3),
+        allergies: read('patientIdAllergies', 300),
+        contactName: read('patientIdContactName', 80),
+        contactPhone: read('patientIdContactPhone', 40),
+        doctor: read('patientIdDoctor', 120)
+    });
+    AppState.patientProfile = profile;
+    if (!await persistVault()) return;
+    fillPatientIdForm();
+    refreshPatientIdQr();
+    if (el.patientIdMessage) {
+        el.patientIdMessage.textContent = 'Fiche enregistrée dans le coffre chiffré.';
+        el.patientIdMessage.className = 'text-[11px] text-emerald-700 dark:text-emerald-300 mt-2';
+    }
+}
+
 
 function normalizeIsoOrNull(value) {
     return Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
@@ -1984,6 +2331,7 @@ function getActivePractitionerSession() {
     if (!session) return null;
     if (!Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now()) {
         AppState.medicationSession = null;
+        AppState.sessionSigningKey = null;
         return null;
     }
     return session;
@@ -2023,9 +2371,11 @@ async function registerPractitionerFromBadge() {
     setPractitionerBadgeError('');
 
     const raw = el.practitionerBadgeInput ? el.practitionerBadgeInput.value : '';
-    const attestation = V5Crypto.decodeBadge(extractBadgePayload(raw));
+    const payload = extractBadgePayload(raw);
+    const sessionBadge = V5Crypto.decodeSessionBadge(payload);
+    const attestation = sessionBadge ? sessionBadge.attestation : V5Crypto.decodeBadge(payload);
     if (!attestation) {
-        setPractitionerBadgeError('Code illisible : collez le code complet du badge (il commence par PM5B.).');
+        setPractitionerBadgeError('Code illisible : scannez le QR du badge (il commence par PM5S. ou PM5B.).');
         return;
     }
 
@@ -2033,6 +2383,18 @@ async function registerPractitionerFromBadge() {
     if (!verdict.ok) {
         setPractitionerBadgeError('Badge refusé : ' + V5Crypto.verifyReasonLabel(verdict.reason) + '.');
         return;
+    }
+
+    if (sessionBadge) {
+        const delegationVerdict = await V5Crypto.verifySessionDelegation(
+            sessionBadge.delegation,
+            attestation,
+            { now: V5Crypto.effectiveNow(AppState.meta) }
+        );
+        if (!delegationVerdict.ok) {
+            setPractitionerBadgeError('Badge refusé : ' + V5Crypto.verifyReasonLabel(delegationVerdict.reason) + '.');
+            return;
+        }
     }
 
     const revoked = V5Crypto.isRevoked(AppState.meta && AppState.meta.revocation, attestation.fingerprint);
@@ -2072,25 +2434,67 @@ async function registerPractitionerFromBadge() {
         AppState.practitioners.push(record);
     }
 
+    const delegationExpiry = sessionBadge ? Date.parse(sessionBadge.delegation.expiresAt) : 0;
+    const effectiveNowAtScan = V5Crypto.effectiveNow(AppState.meta);
+    const remainingDelegationMs = sessionBadge && Number.isFinite(delegationExpiry)
+        ? delegationExpiry - effectiveNowAtScan
+        : 0;
+    const sessionExpiry = Date.now() + PRACTITIONER_SESSION_MS;
     AppState.medicationSession = {
         fingerprint: record.fingerprint,
         holder: record.holder,
         role: record.role,
         specialty: record.specialty,
         licenseSerial: record.licenseSerial,
-        expiresAt: Date.now() + PRACTITIONER_SESSION_MS
+        expiresAt: sessionBadge && Number.isFinite(delegationExpiry)
+            ? Math.min(sessionExpiry, delegationExpiry)
+            : sessionExpiry
     };
+
+    // La clé de session ne quitte jamais la mémoire : elle expirera avec le badge.
+    AppState.sessionSigningKey = sessionBadge ? {
+        fingerprint: sessionBadge.delegation.fingerprint,
+        privateJwk: sessionBadge.sessionKey,
+        delegation: sessionBadge.delegation,
+        expiresAt: delegationExpiry,
+        // Durée restante mesurée sur une horloge monotone : un recul de
+        // l’horloge système ne prolonge pas la session de signature.
+        expiresAtMono: sessionMonotonicNow() + Math.max(0, remainingDelegationMs)
+    } : null;
 
     if (el.practitionerBadgeInput) el.practitionerBadgeInput.value = '';
     if (!await persistVault()) return;
     renderAll();
     alert(`Praticien vérifié : ${record.holder} (${ROLE_LABELS[record.role] || 'praticien'}).\n\n` +
-        `Session ouverte ${Math.round(PRACTITIONER_SESSION_MS / 60000)} minutes : les médicaments ajoutés pendant ce délai seront verrouillés.`);
+        (sessionBadge
+            ? 'Session de signature ouverte pour 15 minutes : ajoutez les médicaments, puis signez-les en un geste.'
+            : `Session ouverte ${Math.round(PRACTITIONER_SESSION_MS / 60000)} minutes. Ce badge imprimé ne permet pas de signer : présentez le badge à l’écran pour signer en un geste.`));
 }
 
 function endPractitionerSession() {
     AppState.medicationSession = null;
+    AppState.sessionSigningKey = null;
     renderAll();
+}
+
+/** Horloge monotone : continue d’avancer même si l’horloge système recule. */
+function sessionMonotonicNow() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now()
+        : Date.now();
+}
+
+/** Vérifie que la clé de session est encore valable pour ce praticien. */
+function activeSessionSigningKey(fingerprint) {
+    const key = AppState.sessionSigningKey;
+    if (!key || key.fingerprint !== fingerprint) return null;
+    if (!Number.isFinite(key.expiresAt) || !Number.isFinite(key.expiresAtMono) ||
+        key.expiresAt <= V5Crypto.effectiveNow(AppState.meta) ||
+        key.expiresAtMono <= sessionMonotonicNow()) {
+        AppState.sessionSigningKey = null;
+        return null;
+    }
+    return key;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2184,7 +2588,7 @@ async function buildSessionClaim(fingerprint) {
         v: 1,
         typ: 'v5-session-claim',
         fingerprint,
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(V5Crypto.effectiveNow(AppState.meta)).toISOString(),
         items
     };
 }
@@ -2337,6 +2741,66 @@ async function importSessionApproval(rawText) {
     return true;
 }
 
+/** Signature en un geste : la clé éphémère du badge signe les ajouts en attente. */
+async function signSessionEntries() {
+    if (!AppState.isUnlocked) return;
+    setSessionApprovalError('');
+    const session = getActivePractitionerSession();
+    if (!session) {
+        setSessionClaimStatus('Session terminée : scannez le badge pour rouvrir une session.', true);
+        return;
+    }
+    const signingKey = activeSessionSigningKey(session.fingerprint);
+    if (!signingKey) {
+        setSessionClaimStatus('Autorisation expirée : scannez à nouveau le badge du praticien pour signer.', true);
+        return;
+    }
+    const claim = await buildSessionClaim(session.fingerprint);
+    if (!claim) {
+        setSessionClaimStatus('Aucune entrée n’attend de signature.', true);
+        return;
+    }
+    const practitioner = AppState.practitioners.find(p => p.fingerprint === session.fingerprint);
+    const license = practitioner && practitioner.attestation;
+    if (!practitioner || !license) {
+        setSessionClaimStatus('Licence du praticien absente : scannez le badge à nouveau.', true);
+        return;
+    }
+
+    const issuedNow = V5Crypto.effectiveNow(AppState.meta);
+    V5Crypto.advanceClock(AppState.meta, issuedNow);
+
+    const approval = {
+        v: 1,
+        typ: 'v5-session-approval',
+        claim,
+        clinician: {
+            holder: license.holder,
+            role: license.role,
+            specialty: license.specialty || '',
+            regNo: license.regNo || '',
+            pubKey: practitioner.pubKey,
+            fingerprint: practitioner.fingerprint,
+            licenseSerial: license.serial,
+            attestation: license
+        },
+        issuedAt: new Date(issuedNow).toISOString(),
+        delegation: signingKey.delegation
+    };
+
+    try {
+        const key = await V5Crypto.importPrivateKey(signingKey.privateJwk);
+        const signed = await V5Crypto.signObject(approval, key);
+        const ok = await importSessionApproval(V5Crypto.encodeSessionApproval(signed));
+        if (ok) {
+            setSessionClaimStatus(`Signé : ${claim.items.length} entrée(s) par ${license.holder}.`);
+        }
+    } catch (_) {
+        recordDiagnostic('v5_session_sign_failed');
+        setSessionClaimStatus('Signature impossible sur cet appareil.', true);
+    }
+}
+
 /** Liste des praticiens avec le nombre d'entrées en attente de signature. */
 function renderPendingSignatures() {
     if (!el.pendingSignatureList) return;
@@ -2366,9 +2830,14 @@ function renderPendingSignatures() {
 
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'px-2.5 py-1 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-800 cursor-pointer';
-        btn.textContent = 'Demander la signature';
-        btn.onclick = () => requestEntrySignature(practitioner.fingerprint);
+        const canSignNow = Boolean(activeSessionSigningKey(practitioner.fingerprint));
+        btn.className = canSignNow
+            ? 'px-2.5 py-1 rounded text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
+            : 'px-2.5 py-1 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-800 cursor-pointer';
+        btn.textContent = canSignNow ? '✍️ Signer maintenant' : 'Demander la signature';
+        btn.onclick = canSignNow
+            ? async () => { btn.disabled = true; try { await signSessionEntries(); } finally { btn.disabled = false; } }
+            : () => requestEntrySignature(practitioner.fingerprint);
         row.appendChild(btn);
 
         el.pendingSignatureList.appendChild(row);
@@ -2556,7 +3025,9 @@ function applyVaultExtras(decrypted) {
     // elle n'est ni lue ni utilisée ici, et disparaît à la prochaine écriture.
     AppState.archivedMedications = sanitizeArchivedMedications(data.archivedMedications);
     AppState.practitioners = sanitizePractitioners(data.practitioners);
+    AppState.patientProfile = sanitizePatientProfile(data.patientProfile);
     AppState.medicationSession = null;
+    AppState.sessionSigningKey = null;
     AppState.meta = V5Crypto.normalizeMeta(data.meta);
 }
 
@@ -2725,6 +3196,7 @@ function renderPatientView() {
             specialtyBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200";
             specialtyBadge.textContent = med.specialty || 'Généraliste';
 
+            titleContainer.appendChild(pillIcon(med));
             titleContainer.appendChild(title);
             titleContainer.appendChild(specialtyBadge);
 
@@ -2762,7 +3234,7 @@ function renderPatientView() {
             left.appendChild(titleContainer);
             left.appendChild(details);
 
-            // Auteur et signature visibles à l'écran et sur l'ordonnance imprimée.
+            // Auteur et signature visibles à l'écran et sur le suivi imprimé.
             if (med.locked && med.attribution) {
                 const signed = med.assurance === 'signed' || med.attribution.assurance === 'signed';
                 const stampSource = signed && med.attribution.signedAt ? med.attribution.signedAt : med.attribution.addedAt;
@@ -2814,7 +3286,7 @@ function renderPatientView() {
                     btnTake.onclick = async () => {
                         SoundFX.playUndo();
                         if ('vibrate' in navigator) {
-                            try { navigator.vibrate(80); } catch (_) {}
+                            vibrate(80);
                         }
                         await removeDoseLog(dose.doseKey, med.id, dose.time);
                     };
@@ -2844,7 +3316,7 @@ function renderPatientView() {
                         btnTake.onclick = async () => {
                             SoundFX.playTakeSuccess();
                             if ('vibrate' in navigator) {
-                                try { navigator.vibrate(80); } catch (_) {}
+                                vibrate(80);
                             }
                             await logSpecificDose(med, dose.doseKey, 'taken', 'Si besoin');
                         };
@@ -2873,7 +3345,7 @@ function renderPatientView() {
                     btnTake.onclick = async () => {
                         SoundFX.playTakeSuccess();
                         if ('vibrate' in navigator) {
-                            try { navigator.vibrate(80); } catch (_) {}
+                            vibrate(80);
                         }
                         await logSpecificDose(med, dose.doseKey, 'taken', dose.time);
                     };
@@ -2887,7 +3359,7 @@ function renderPatientView() {
                     btnSnooze.textContent = isSnoozed ? "Repoussé (Annuler)" : "⏰ Repousser";
                     btnSnooze.onclick = async () => {
                         if ('vibrate' in navigator) {
-                            try { navigator.vibrate(50); } catch (_) {}
+                            vibrate(50);
                         }
                         if (isSnoozed) {
                             SoundFX.playUndo();
@@ -2907,7 +3379,7 @@ function renderPatientView() {
                     btnIgn.textContent = isMissed ? "Ignoré (Annuler)" : "Ignorer";
                     btnIgn.onclick = async () => {
                         if ('vibrate' in navigator) {
-                            try { navigator.vibrate(50); } catch (_) {}
+                            vibrate(50);
                         }
                         if (isMissed) {
                             SoundFX.playUndo();
@@ -2932,7 +3404,7 @@ function renderPatientView() {
     if (scheduledTotal === 0 && AppState.medications.length === 0) {
         const noMed = document.createElement('p');
         noMed.className = "text-slate-400 text-center py-6 text-sm";
-        noMed.textContent = "Aucun médicament configuré dans l'ordonnance.";
+        noMed.textContent = "Aucun médicament configuré dans le suivi.";
         el.patientMedList.appendChild(noMed);
     } else if (scheduledTotal === 0 && AppState.medications.length > 0) {
         const noDose = document.createElement('p');
@@ -3247,15 +3719,25 @@ function renderPractitionerSession() {
     if (!session) {
         banner.classList.add('hidden');
         if (el.practitionerSessionText) el.practitionerSessionText.textContent = '';
+        if (el.btnSignSession) el.btnSignSession.classList.add('hidden');
         return;
     }
+
+    const signingKey = activeSessionSigningKey(session.fingerprint);
+    const pending = pendingSignatureEntries(session.fingerprint).length;
 
     if (el.practitionerSessionText) {
         const role = ROLE_LABELS[session.role] || 'Praticien';
         el.practitionerSessionText.textContent = `Session praticien : ${session.holder} (${role}` +
             `${session.specialty ? ' — ' + session.specialty : ''}). ` +
-            'Les médicaments ajoutés maintenant seront verrouillés et attribués. ' +
-            'La signature se demande ensuite depuis la page Praticiens.';
+            (signingKey
+                ? (pending > 0
+                    ? `${pending} entrée(s) prête(s) à signer en un geste.`
+                    : 'Ajoutez les médicaments, puis signez-les en un geste.')
+                : 'Badge imprimé : les ajouts restent verrouillés et attribués. Présentez le badge à l’écran pour signer en un geste.');
+    }
+    if (el.btnSignSession) {
+        el.btnSignSession.classList.toggle('hidden', !signingKey || pending === 0);
     }
     banner.classList.remove('hidden');
 }
@@ -3372,6 +3854,7 @@ function renderMedicationManager() {
         specialtyBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200";
         specialtyBadge.textContent = med.specialty || 'Autres-Généraliste';
 
+        titleRow.appendChild(pillIcon(med));
         titleRow.appendChild(title);
         titleRow.appendChild(specialtyBadge);
 
@@ -3457,6 +3940,9 @@ if (el.btnOpenAddMed) {
         if (el.formMed) el.formMed.reset();
         const medTimesInput = document.getElementById('medTimes');
         if (medTimesInput) medTimesInput.value = '08:00';
+        if (el.medPillColor) el.medPillColor.value = 'auto';
+        if (el.medPillShape) el.medPillShape.value = 'auto';
+        updatePillPreview();
         clearPhaseRows();
         toggleConditionalFormFields('daily');
         openModal(el.modalMedForm);
@@ -3711,6 +4197,9 @@ function openReplacementForm(archived) {
 function populateMedForm(med) {
     if (el.medName) el.medName.value = med.name || '';
     if (el.medDosage) el.medDosage.value = med.dosage || '';
+    if (el.medPillColor) el.medPillColor.value = Object.prototype.hasOwnProperty.call(PILL_COLORS, med.pillColor) ? med.pillColor : 'auto';
+    if (el.medPillShape) el.medPillShape.value = PILL_SHAPES.includes(med.pillShape) ? med.pillShape : 'auto';
+    updatePillPreview();
     
     const times = (med.timing && Array.isArray(med.timing.timeOfDay) && med.timing.timeOfDay.length > 0)
         ? med.timing.timeOfDay
@@ -3852,6 +4341,10 @@ function buildMedicationFromForm(existingId = null, options = {}) {
         id: existingId || crypto.randomUUID(),
         name: (document.getElementById('medName')?.value.trim() || 'Médicament').slice(0, 120),
         dosage: (document.getElementById('medDosage')?.value.trim() || '').slice(0, 80),
+        pillColor: Object.prototype.hasOwnProperty.call(PILL_COLORS, document.getElementById('medPillColor')?.value)
+            ? document.getElementById('medPillColor').value : 'auto',
+        pillShape: PILL_SHAPES.includes(document.getElementById('medPillShape')?.value)
+            ? document.getElementById('medPillShape').value : 'auto',
         specialty,
         instructions: (document.getElementById('medInstructions')?.value.trim() || '').slice(0, 500),
         frequency,

@@ -1,10 +1,15 @@
-const CACHE_NAME = 'pilulier-maman-v20';
+const CACHE_NAME = 'dwaya-v31';
 const ASSETS_TO_CACHE = [
   './',
+  './start.html',
   './index.html',
   './pro.html',
+  './legal.html',
+  './showroom.html',
   './pro.js',
   './style.css',
+  './ui-prefs.js',
+  './consent.js',
   './app.js',
   './scheduleEngine.js',
   './v5-crypto.js',

@@ -4,13 +4,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#059669">
-    <title>Espace praticien - Pilulier Maman</title>
+    <title>Espace praticien - Dwaya</title>
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
     <meta name="referrer" content="no-referrer">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
     <link rel="stylesheet" href="style.css">
+    <script src="ui-prefs.js"></script>
 </head>
 <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-full flex flex-col">
+
+    <a href="#mainContent" class="skip-link">Aller au contenu principal</a>
 
     <header class="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 shadow-sm">
         <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -18,17 +21,20 @@
                 <div class="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-bold text-xl">🩺</div>
                 <div>
                     <h1 class="text-xl font-bold tracking-tight">Espace praticien</h1>
-                    <p class="text-xs text-slate-500 dark:text-slate-400">Signature des ajouts — Pilulier Maman</p>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">Signature des ajouts — Dwaya</p>
                 </div>
             </div>
             <div class="flex items-center gap-2">
+                <button type="button" data-pref="zoom" aria-pressed="false" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-bold text-sm cursor-pointer" title="Agrandir le texte" aria-label="Agrandir le texte">A+ / A-</button>
+                <button type="button" data-pref="theme" data-pref-glyph aria-pressed="false" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm cursor-pointer" title="Passer au thème sombre" aria-label="Passer au thème sombre">🌙</button>
                 <button type="button" id="btnProLock" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold cursor-pointer">🔒 Verrouiller</button>
-                <a href="index.html" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-semibold">Application patient</a>
+                <a href="start.html" class="nav-link px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-semibold">Accueil</a>
+                <a href="index.html" class="nav-link px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-xs font-semibold">Application patient</a>
             </div>
         </div>
     </header>
 
-    <main class="flex-1 max-w-2xl w-full mx-auto p-4 space-y-6">
+    <main id="mainContent" tabindex="-1" class="flex-1 max-w-2xl w-full mx-auto p-4 space-y-6">
 
         <!-- Déverrouillage de cet appareil praticien -->
         <section id="proGate" class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm">
@@ -122,7 +128,7 @@
             <p id="badgeVerified" class="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-3"></p>
             <div id="badgeFields" class="space-y-1 text-left mb-3"></div>
             <canvas id="badgeCanvas" role="img" aria-label="QR code du badge praticien, vérifiable hors ligne" class="mx-auto rounded-lg border border-slate-200 dark:border-slate-600 bg-white"></canvas>
-            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Scannez pour vérifier l’identité et la licence sans connexion.</p>
+            <p id="badgeHint" class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">Scannez pour vérifier l’identité et la licence sans connexion.</p>
             <div class="flex gap-2 mt-4">
                 <button type="button" id="btnBadgeClose" class="flex-1 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm font-semibold cursor-pointer">Fermer</button>
                 <button type="button" id="btnBadgePrint" class="flex-1 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700 cursor-pointer">🖨️ Imprimer</button>
@@ -133,10 +139,10 @@
     <!-- Modal approbation d'une session -->
     <div id="modalApproval" role="dialog" aria-modal="true" aria-labelledby="approvalModalTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
         <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
-            <h2 id="approvalModalTitle" class="text-lg font-bold mb-1">Approuver une session</h2>
+            <h2 id="approvalModalTitle" class="text-lg font-bold mb-1">Signer une demande (secours)</h2>
             <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">
-                Collez la demande affichée sur l’appareil du patient (elle commence par <code>PM5C.</code>),
-                vérifiez la liste, puis signez avec votre clé sur cet appareil.
+                Le patient signe normalement avec le badge affiché, en un scan. Cette fenêtre sert quand le badge
+                ne peut pas être scanné : collez la demande <code>PM5C.</code> affichée sur l’appareil du patient.
             </p>
             <label for="approvalClaimInput" class="block text-xs font-semibold mb-1">Demande de signature</label>
             <textarea id="approvalClaimInput" rows="3" spellcheck="false" class="w-full font-mono text-[11px] px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"></textarea>
@@ -158,6 +164,16 @@
             </div>
         </div>
     </div>
+
+    <footer class="max-w-3xl w-full mx-auto px-4 pb-6 text-center text-[11px] text-slate-500 dark:text-slate-400">
+        <p class="mb-1">
+            La signature montre l’auteur d’un ajout et la validité de sa licence. Ce n’est pas
+            une signature électronique qualifiée au sens de la loi 15-04.
+        </p>
+        <p>
+            <a href="legal.html" class="underline text-emerald-700 dark:text-emerald-300">Conditions, confidentialité, sécurité et avis médical</a>
+        </p>
+    </footer>
 
     <script src="v5-crypto.js"></script>
     <script src="v5/qrcode.js"></script>

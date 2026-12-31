@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Pilulier Maman — Master Stylesheet
+   Dwaya — Master Stylesheet
    Complete Light & Dark Mode Engine with Full Utility Coverage
    ========================================================================== */
 
@@ -90,7 +90,9 @@ html.dark input::placeholder, html.dark textarea::placeholder {
 .gap-2 { gap: 0.5rem; }
 .gap-3 { gap: 0.75rem; }
 .gap-4 { gap: 1rem; }
+.gap-6 { gap: 1.5rem; }
 
+.space-y-1 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.25rem; }
 .space-y-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; }
 .space-y-3 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; }
 .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; }
@@ -114,6 +116,8 @@ html.dark input::placeholder, html.dark textarea::placeholder {
 .min-h-screen { min-height: 100vh; }
 .w-10 { width: 2.5rem; }
 .h-10 { height: 2.5rem; }
+.w-16 { width: 4rem; }
+.h-16 { height: 4rem; }
 
 .max-h-60 { max-height: 15rem; }
 .max-h-\[90vh\] { max-height: 90vh; }
@@ -172,12 +176,14 @@ html.dark input::placeholder, html.dark textarea::placeholder {
    5. Typography & Text Utilities
    -------------------------------------------------------------------------- */
 .text-\[10px\] { font-size: 10px; line-height: 14px; }
+.text-\[11px\] { font-size: 11px; line-height: 15px; }
 .text-xs { font-size: 0.75rem; line-height: 1rem; }
 .text-sm { font-size: 0.875rem; line-height: 1.25rem; }
 .text-base { font-size: 1rem; line-height: 1.5rem; }
 .text-lg { font-size: 1.125rem; line-height: 1.75rem; }
 .text-xl { font-size: 1.25rem; line-height: 1.75rem; }
 .text-2xl { font-size: 1.5rem; line-height: 2rem; }
+.text-3xl { font-size: 1.875rem; line-height: 2.25rem; }
 
 .font-medium { font-weight: 500; }
 .font-semibold { font-weight: 600; }
@@ -190,6 +196,7 @@ html.dark input::placeholder, html.dark textarea::placeholder {
 .uppercase { text-transform: uppercase; }
 .tracking-tight { letter-spacing: -0.025em; }
 .tracking-widest { letter-spacing: 0.1em; }
+.text-left { text-align: left; }
 .text-center { text-align: center; }
 .text-right { text-align: right; }
 .whitespace-nowrap { white-space: nowrap; }
@@ -198,6 +205,7 @@ html.dark input::placeholder, html.dark textarea::placeholder {
    6. Borders & Rounded Corners
    -------------------------------------------------------------------------- */
 .border { border: 1px solid #e2e8f0; }
+.border-2 { border: 2px solid #e2e8f0; }
 .border-b { border-bottom: 1px solid #e2e8f0; }
 .border-b-2 { border-bottom: 2px solid #0f172a; }
 .border-t { border-top: 1px solid #e2e8f0; }
@@ -244,6 +252,8 @@ html.dark input::placeholder, html.dark textarea::placeholder {
    -------------------------------------------------------------------------- */
 /* Slate */
 .bg-white { background-color: #ffffff; }
+.bg-white\/70 { background-color: rgb(255 255 255 / 0.7); }
+.bg-black { background-color: #000000; color: #ffffff; }
 .bg-slate-50 { background-color: #f8fafc; }
 .bg-slate-100 { background-color: #f1f5f9; color: #334155; }
 .bg-slate-200 { background-color: #e2e8f0; }
@@ -408,6 +418,8 @@ html.dark .dark\:border-blue-800 { border-color: #1e40af; }
 .hover\:bg-emerald-200:hover { background-color: #a7f3d0; }
 .hover\:bg-emerald-700:hover { background-color: #047857; }
 .hover\:bg-amber-200:hover { background-color: #fde68a; }
+.hover\:bg-amber-600:hover { background-color: #d97706; }
+.hover\:border-emerald-500:hover { border-color: #10b981; }
 .hover\:bg-amber-700:hover { background-color: #b45309; }
 .hover\:bg-amber-800:hover { background-color: #92400e; }
 .hover\:bg-rose-100:hover { background-color: #ffe4e6; }
@@ -492,6 +504,69 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     border-width: 0;
 }
 
+/* Carte cliquable de la page d'accueil. */
+.card-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.card-link:hover {
+    text-decoration: none;
+}
+
+/* Lien de navigation dans l'en-tête : même couleur que le texte. */
+.nav-link {
+    display: inline-flex;
+    align-items: center;
+    color: inherit;
+    text-decoration: none;
+}
+
+.nav-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+/* Lien d'évitement : visible seulement au clavier. */
+.skip-link {
+    position: absolute;
+    top: 0.5rem;
+    left: 0.5rem;
+    z-index: 100;
+    padding: 0.6rem 1rem;
+    border-radius: 0.5rem;
+    background: #047857;
+    color: #ffffff;
+    font-weight: 700;
+    text-decoration: none;
+    transform: translateY(-200%);
+}
+
+.skip-link:focus {
+    transform: translateY(0);
+}
+
+/* Cible de lecture agrandie pour les liens d'en-tête. */
+header a {
+    min-height: 2.5rem;
+    display: inline-flex;
+    align-items: center;
+}
+
+a:focus-visible, summary:focus-visible {
+    outline: 2px solid #059669;
+    outline-offset: 2px;
+}
+
+html.dark a:focus-visible,
+html.dark summary:focus-visible,
+html.dark button:focus-visible,
+html.dark input:focus-visible,
+html.dark select:focus-visible,
+html.dark textarea:focus-visible {
+    outline-color: #34d399;
+}
+
 /* Modal and dialog contrast enhancements */
 #modalPin > div, #modalMedForm > div, #modalChangePin > div {
     color: inherit;
@@ -503,9 +578,14 @@ html.dark #modalPin > div, html.dark #modalMedForm > div, html.dark #modalChange
     color: #f1f5f9;
 }
 
-/* Accessible Font Zoom Feature */
+/* Accessible Font Zoom Feature : toutes les tailles sont en rem, donc
+   l'ensemble de la page grandit sans masquer de contenu. */
 html.font-zoom-active {
-    font-size: 115%;
+    font-size: 118%;
+}
+
+.font-zoom-active .skip-link {
+    font-size: 1rem;
 }
 
 .font-zoom-active .med-card {
@@ -670,8 +750,23 @@ html.font-zoom-active {
 }
 
 /* --------------------------------------------------------------------------
-   14. Motion Preferences
+   14. Motion & Contrast Preferences
    -------------------------------------------------------------------------- */
+@media (prefers-contrast: more) {
+    .text-slate-400,
+    .text-slate-500,
+    .dark\:text-slate-400,
+    .dark\:text-slate-500 {
+        color: inherit;
+    }
+
+    .border,
+    .border-b,
+    .border-t {
+        border-color: currentColor;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -686,4 +781,494 @@ html.font-zoom-active {
     .animate-spin {
         animation: none !important;
     }
+}
+
+@media (max-width: 480px) {
+    header .max-w-4xl > div:first-child,
+    header .max-w-2xl > div:first-child {
+        min-width: 0;
+    }
+
+    header h1 {
+        font-size: 1.125rem;
+        line-height: 1.75rem;
+    }
+}
+
+/* --------------------------------------------------------------------------
+   15. Pastilles et fiche patient
+   -------------------------------------------------------------------------- */
+.pill-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    line-height: 0;
+}
+
+.pill-icon svg {
+    display: block;
+}
+
+.pill-icon-lg svg {
+    width: 34px;
+    height: 34px;
+}
+
+@media print {
+    body.print-patient-id * {
+        visibility: hidden;
+    }
+
+    body.print-patient-id #modalPatientId,
+    body.print-patient-id #modalPatientId * {
+        visibility: visible;
+    }
+
+    body.print-patient-id #modalPatientId {
+        position: absolute;
+        inset: 0;
+        display: block !important;
+        background: #ffffff !important;
+        padding: 0;
+    }
+
+    body.print-patient-id #modalPatientId > div {
+        max-width: none;
+        border: 0;
+        box-shadow: none;
+        color: #000000;
+    }
+
+    body.print-patient-id #modalPatientId form > div:not(:has(canvas)),
+    body.print-patient-id #modalPatientId #btnPatientIdClose,
+    body.print-patient-id #modalPatientId #btnPatientIdPrint,
+    body.print-patient-id #modalPatientId #btnPatientIdSave,
+    body.print-patient-id #modalPatientId #patientIdMessage {
+        display: none !important;
+    }
+
+    body.print-patient-id #modalPatientId h2,
+    body.print-patient-id #modalPatientId p,
+    body.print-patient-id #modalPatientId label,
+    body.print-patient-id #modalPatientId input,
+    body.print-patient-id #modalPatientId textarea,
+    body.print-patient-id #modalPatientId select {
+        color: #000000 !important;
+    }
+}
+
+/* --------------------------------------------------------------------------
+   Écran d'information et de consentement (loi 18-07, art. 7 et 32)
+   -------------------------------------------------------------------------- */
+.consent-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(15, 23, 42, 0.75);
+    overflow-y: auto;
+}
+
+.consent-gate[hidden] {
+    display: none !important;
+}
+
+html.consent-accepted .consent-gate {
+    display: none !important;
+}
+
+body.consent-open {
+    overflow: hidden;
+}
+
+.consent-panel {
+    background: #ffffff;
+    color: #1e293b;
+    border-radius: 1rem;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
+    max-width: 40rem;
+    width: 100%;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    padding: 1.5rem;
+}
+
+html.dark .consent-panel {
+    background: #1e293b;
+    color: #e2e8f0;
+    border-color: #334155;
+}
+
+.consent-title {
+    font-size: 1.375rem;
+    font-weight: 800;
+    margin: 0 0 0.5rem;
+}
+
+.consent-text {
+    font-size: 0.95rem;
+    margin: 0 0 0.75rem;
+}
+
+.consent-text-small {
+    font-size: 0.8rem;
+    color: #475569;
+    margin: 0.75rem 0 0;
+}
+
+html.dark .consent-text-small {
+    color: #cbd5e1;
+}
+
+.consent-list {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.consent-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1.25rem;
+}
+
+.consent-accept,
+.consent-refuse {
+    min-height: 2.75rem;
+    padding: 0.6rem 1rem;
+    border-radius: 0.6rem;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.consent-accept {
+    background: #059669;
+    color: #ffffff;
+    border: 1px solid #047857;
+}
+
+.consent-accept:hover {
+    background: #047857;
+}
+
+.consent-refuse {
+    background: #f1f5f9;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+}
+
+html.dark .consent-refuse {
+    background: #334155;
+    color: #e2e8f0;
+    border-color: #475569;
+}
+
+.consent-refusal-note {
+    margin-top: 0.75rem;
+    font-size: 0.8rem;
+    color: #b45309;
+}
+
+html.dark .consent-refusal-note {
+    color: #fbbf24;
+}
+
+.consent-accept:focus-visible,
+.consent-refuse:focus-visible,
+.consent-panel a:focus-visible {
+    outline: 3px solid #047857;
+    outline-offset: 2px;
+}
+
+.font-zoom-active .consent-panel {
+    font-size: 1.15rem;
+}
+
+.font-zoom-active .consent-list,
+.font-zoom-active .consent-accept,
+.font-zoom-active .consent-refuse {
+    font-size: 1.1rem;
+}
+
+.consent-title:focus {
+    outline: none;
+}
+
+/* --------------------------------------------------------------------------
+   Vitrine (showroom.html)
+   -------------------------------------------------------------------------- */
+.showroom-hero {
+    background: linear-gradient(135deg, #ecfdf5 0%, #f8fafc 55%, #eff6ff 100%);
+    border: 1px solid #d1fae5;
+}
+
+html.dark .showroom-hero {
+    background: linear-gradient(135deg, #022c22 0%, #0f172a 55%, #172554 100%);
+    border-color: #064e3b;
+}
+
+.showroom-grid {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: 1fr;
+}
+
+.showroom-phones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    justify-content: center;
+    align-items: flex-start;
+}
+
+.showroom-phones figure {
+    margin: 0;
+}
+
+@media (min-width: 640px) {
+    .showroom-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .showroom-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.showroom-phone {
+    width: 16rem;
+    max-width: 100%;
+    border-radius: 1.75rem;
+    border: 6px solid #1e293b;
+    background: #f8fafc;
+    padding: 0.75rem;
+    box-shadow: 0 20px 25px -5px rgb(15 23 42 / 0.15), 0 8px 10px -6px rgb(15 23 42 / 0.1);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+html.dark .showroom-phone {
+    border-color: #475569;
+    background: #0f172a;
+}
+
+.showroom-phone-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #475569;
+    padding: 0.25rem 0.25rem 0;
+}
+
+html.dark .showroom-phone-top {
+    color: #cbd5e1;
+}
+
+.showroom-mock-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 0.75rem;
+    padding: 0.6rem;
+    font-size: 0.72rem;
+    line-height: 1.35;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+html.dark .showroom-mock-card {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+.showroom-mock-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem;
+}
+
+.showroom-mock-name {
+    font-weight: 700;
+    font-size: 0.78rem;
+}
+
+.showroom-mock-muted {
+    color: #64748b;
+    font-size: 0.68rem;
+}
+
+html.dark .showroom-mock-muted {
+    color: #94a3b8;
+}
+
+.showroom-mock-ok {
+    color: #047857;
+    font-weight: 700;
+    font-size: 0.68rem;
+}
+
+html.dark .showroom-mock-ok {
+    color: #6ee7b7;
+}
+
+.showroom-mock-warn {
+    color: #92400e;
+    font-weight: 700;
+    font-size: 0.68rem;
+}
+
+html.dark .showroom-mock-warn {
+    color: #fcd34d;
+}
+
+.showroom-mock-btn {
+    display: inline-block;
+    border-radius: 0.6rem;
+    background: #059669;
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 0.66rem;
+    padding: 0.3rem 0.5rem;
+    text-align: center;
+}
+
+.showroom-mock-btn-light {
+    background: #e2e8f0;
+    color: #334155;
+}
+
+html.dark .showroom-mock-btn-light {
+    background: #334155;
+    color: #e2e8f0;
+}
+
+.showroom-qr {
+    width: 5.5rem;
+    height: 5.5rem;
+    margin: 0.25rem auto;
+    border-radius: 0.4rem;
+    background:
+        repeating-linear-gradient(0deg, #0f172a 0 6px, #ffffff 6px 12px),
+        repeating-linear-gradient(90deg, #0f172a 0 6px, transparent 6px 12px);
+    background-blend-mode: multiply;
+    border: 4px solid #ffffff;
+    outline: 1px solid #cbd5e1;
+}
+
+html.dark .showroom-qr {
+    border-color: #e2e8f0;
+    outline-color: #334155;
+}
+
+.showroom-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.65rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    background: #ecfdf5;
+    color: #047857;
+    border: 1px solid #a7f3d0;
+}
+
+html.dark .showroom-badge {
+    background: rgb(2 44 34 / 0.6);
+    color: #6ee7b7;
+    border-color: #065f46;
+}
+
+.showroom-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    font-size: 0.875rem;
+}
+
+.showroom-list li {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-start;
+}
+
+.showroom-list li::before {
+    content: "✓";
+    color: #047857;
+    font-weight: 700;
+    flex: 0 0 auto;
+}
+
+html.dark .showroom-list li::before {
+    color: #6ee7b7;
+}
+
+.showroom-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 2.75rem;
+    padding: 0.6rem 1.1rem;
+    border-radius: 0.9rem;
+    font-weight: 700;
+    font-size: 0.9rem;
+    text-decoration: none;
+}
+
+.showroom-cta-primary {
+    background: #059669;
+    color: #ffffff;
+}
+
+.showroom-cta-primary:hover {
+    background: #047857;
+}
+
+.showroom-cta-secondary {
+    background: #ffffff;
+    color: #047857;
+    border: 1px solid #a7f3d0;
+}
+
+.showroom-cta-secondary:hover {
+    background: #ecfdf5;
+}
+
+html.dark .showroom-cta-secondary {
+    background: #1e293b;
+    color: #6ee7b7;
+    border-color: #065f46;
+}
+
+html.dark .showroom-cta-secondary:hover {
+    background: #064e3b;
+}
+
+.showroom-cta:focus-visible,
+.showroom-link:focus-visible {
+    outline: 3px solid #047857;
+    outline-offset: 2px;
+}
+
+.showroom-link {
+    color: #047857;
+    text-decoration: underline;
+}
+
+html.dark .showroom-link {
+    color: #6ee7b7;
 }

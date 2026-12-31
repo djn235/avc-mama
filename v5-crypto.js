@@ -1,5 +1,5 @@
 /**
- * V5 — Noyau cryptographique et de licence (Pilulier Maman)
+ * V5 — Noyau cryptographique et de licence (Dwaya)
  *
  * Primitives partagées, sans accès au DOM :
  *   - JSON canonique (identique octet pour octet à tools/v5-issue.cjs)
@@ -296,12 +296,20 @@
     /** Contrôle de forme d'une approbation signée. */
     function validateSessionApproval(approval) {
         if (!isPlainObject(approval)) return 'not_object';
-        const allowed = new Set(['v', 'typ', 'claim', 'clinician', 'issuedAt', 'sig']);
+        const allowed = new Set(['v', 'typ', 'claim', 'clinician', 'issuedAt', 'sig', 'delegation']);
         for (const key of Object.keys(approval)) {
             if (!allowed.has(key)) return 'unknown_field';
         }
         for (const field of ['v', 'typ', 'claim', 'clinician', 'issuedAt', 'sig']) {
             if (approval[field] === undefined) return 'missing_field';
+        }
+        if (approval.delegation !== undefined) {
+            const delegationError = validateSessionDelegation(approval.delegation);
+            if (delegationError) return delegationError;
+            if (approval.delegation.fingerprint !== approval.clinician.fingerprint ||
+                approval.delegation.pubKey !== approval.clinician.pubKey) {
+                return 'fingerprint_mismatch';
+            }
         }
         if (approval.v !== 1) return 'bad_version';
         if (approval.typ !== 'v5-session-approval') return 'bad_approval';
@@ -354,7 +362,24 @@
             return { ok: false, reason: 'fingerprint_mismatch', approval: null };
         }
 
-        const signatureOk = await verifyObjectSignature(approval, clin.pubKey);
+        let signingPubKey = clin.pubKey;
+        if (approval.delegation) {
+            const delegation = approval.delegation;
+            const delegationVerdict = await verifySessionDelegation(delegation, clin.attestation, { now: issuedAt });
+            if (!delegationVerdict.ok) {
+                return { ok: false, reason: delegationVerdict.reason, approval: null };
+            }
+            if (delegation.fingerprint !== clin.fingerprint || delegation.pubKey !== clin.pubKey) {
+                return { ok: false, reason: 'fingerprint_mismatch', approval: null };
+            }
+            if (issuedAt < Date.parse(delegation.notBefore) - 10 * 60 * 1000 ||
+                issuedAt > Date.parse(delegation.expiresAt)) {
+                return { ok: false, reason: 'delegation_expired', approval: null };
+            }
+            signingPubKey = delegation.sessionPubKey;
+        }
+
+        const signatureOk = await verifyObjectSignature(approval, signingPubKey);
         if (!signatureOk) return { ok: false, reason: 'bad_signature', approval: null };
 
         const claimedAt = Date.parse(approval.claim.createdAt);
@@ -377,6 +402,134 @@
 
     function encodeSessionClaim(claim) {
         return SESSION_CLAIM_PREFIX + b64uFromBytes(new TextEncoder().encode(canonicalJson(claim)));
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Badge de session : signature en un seul scan                       */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Le badge affiché sur l'appareil du praticien contient une clé de session
+     * éphémère, valable SESSION_BADGE_MS. Le praticien signe une délégation avec
+     * sa clé longue durée ; le patient vérifie cette délégation avant d'accepter
+     * la moindre signature. La clé privée de session ne vit que dans le QR
+     * affiché, jamais sur le disque.
+     */
+    const SESSION_BADGE_PREFIX = 'PM5S.';
+    const SESSION_BADGE_MS = 15 * 60 * 1000;
+
+    const DELEGATION_FIELDS = Object.freeze([
+        'v', 'typ', 'fingerprint', 'holder', 'role', 'specialty', 'regNo',
+        'licenseSerial', 'pubKey', 'sessionPubKey', 'notBefore', 'expiresAt'
+    ]);
+
+    function validateSessionDelegation(delegation) {
+        if (!isPlainObject(delegation)) return 'bad_delegation';
+        const allowed = new Set(DELEGATION_FIELDS.concat('sig'));
+        for (const key of Object.keys(delegation)) {
+            if (!allowed.has(key)) return 'unknown_field';
+        }
+        for (const field of DELEGATION_FIELDS.concat('sig')) {
+            if (delegation[field] === undefined) return 'missing_field';
+        }
+        if (delegation.v !== 1 || delegation.typ !== 'v5-session-delegation') return 'bad_delegation';
+        for (const field of ['fingerprint', 'pubKey', 'sessionPubKey', 'sig']) {
+            if (typeof delegation[field] !== 'string' || delegation[field].length === 0 ||
+                delegation[field].length > 400) return 'bad_field';
+        }
+        if (typeof delegation.holder !== 'string' || delegation.holder.length === 0 ||
+            delegation.holder.length > MAX_FIELD_LEN.holder || containsControlChars(delegation.holder)) return 'bad_field';
+        if (!ROLES.has(delegation.role)) return 'bad_role';
+        for (const field of ['specialty', 'regNo']) {
+            if (typeof delegation[field] !== 'string' ||
+                delegation[field].length > MAX_FIELD_LEN[field] || containsControlChars(delegation[field])) return 'bad_field';
+        }
+        if (typeof delegation.licenseSerial !== 'string' || delegation.licenseSerial.length === 0 ||
+            delegation.licenseSerial.length > MAX_FIELD_LEN.serial) return 'bad_field';
+        const from = Date.parse(delegation.notBefore);
+        const to = Date.parse(delegation.expiresAt);
+        if (!Number.isFinite(from) || !Number.isFinite(to)) return 'bad_dates';
+        if (to <= from || to - from > SESSION_BADGE_MS + 10 * 60 * 1000) return 'bad_dates';
+        if (typeof delegation.sig !== 'string' || delegation.sig.length < 60 || delegation.sig.length > 120) {
+            return 'bad_signature';
+        }
+        return null;
+    }
+
+    /** Contrôle la délégation contre la licence et l'horloge. */
+    async function verifySessionDelegation(delegation, attestation, options = {}) {
+        const now = Number.isFinite(options.now) ? options.now : Date.now();
+        const shapeError = validateSessionDelegation(delegation);
+        if (shapeError) return { ok: false, reason: shapeError };
+        if (!attestation || validateAttestationShape(attestation) !== null) {
+            return { ok: false, reason: 'bad_approval' };
+        }
+        if (delegation.fingerprint !== attestation.fingerprint ||
+            delegation.pubKey !== attestation.pubKey ||
+            delegation.licenseSerial !== attestation.serial) {
+            return { ok: false, reason: 'fingerprint_mismatch' };
+        }
+
+        const from = Date.parse(delegation.notBefore);
+        const to = Date.parse(delegation.expiresAt);
+        const license = await verifyAttestation(attestation, { now: from, expectedPubKey: delegation.pubKey });
+        if (!license.ok) {
+            return { ok: false, reason: license.reason === 'expired' ? 'license_expired' : license.reason };
+        }
+        if (!await verifyObjectSignature(delegation, attestation.pubKey)) {
+            return { ok: false, reason: 'bad_signature' };
+        }
+        if (now + 10 * 60 * 1000 < from) return { ok: false, reason: 'delegation_future' };
+        if (now > to) return { ok: false, reason: 'delegation_expired' };
+        return { ok: true, reason: null };
+    }
+
+    /** Construit le badge de session (identité + délégation de 15 minutes). */
+    async function createSessionBadge(attestation, privateJwk) {
+        if (validateAttestationShape(attestation) !== null) throw new Error('bad_attestation');
+        const pair = await global.crypto.subtle.generateKey(EC_PARAMS, true, ['sign', 'verify']);
+        const sessionKey = await global.crypto.subtle.exportKey('jwk', pair.privateKey);
+        const sessionPubKey = b64uFromBytes(await global.crypto.subtle.exportKey('spki', pair.publicKey));
+        const from = Date.now();
+        const delegation = await signObject({
+            v: 1,
+            typ: 'v5-session-delegation',
+            fingerprint: attestation.fingerprint,
+            holder: attestation.holder,
+            role: attestation.role,
+            specialty: attestation.specialty || '',
+            regNo: attestation.regNo || '',
+            licenseSerial: attestation.serial,
+            pubKey: attestation.pubKey,
+            sessionPubKey,
+            notBefore: new Date(from).toISOString(),
+            expiresAt: new Date(from + SESSION_BADGE_MS).toISOString()
+        }, await importPrivateKey(privateJwk));
+
+        return SESSION_BADGE_PREFIX + b64uFromBytes(new TextEncoder().encode(canonicalJson({
+            v: 1,
+            typ: 'v5-session-badge',
+            attestation,
+            delegation,
+            sessionKey
+        })));
+    }
+
+    /** Décode un badge de session PM5S. ; renvoie null si le format est incorrect. */
+    function decodeSessionBadge(text) {
+        if (typeof text !== 'string') return null;
+        const cleaned = text.trim().replace(/\s+/g, '');
+        if (!cleaned.startsWith(SESSION_BADGE_PREFIX)) return null;
+        try {
+            const json = new TextDecoder().decode(bytesFromB64u(cleaned.slice(SESSION_BADGE_PREFIX.length)));
+            const parsed = JSON.parse(json);
+            if (!isPlainObject(parsed) || parsed.typ !== 'v5-session-badge' || parsed.v !== 1) return null;
+            if (!isPlainObject(parsed.attestation) || !isPlainObject(parsed.delegation) ||
+                !isPlainObject(parsed.sessionKey)) return null;
+            return parsed;
+        } catch (_) {
+            return null;
+        }
     }
 
     function encodeSessionApproval(approval) {
@@ -439,7 +592,7 @@
             new TextEncoder().encode(canonicalJson(payload))
         );
         return {
-            app: 'Pilulier Maman',
+            app: 'Dwaya',
             v: 1,
             typ: 'v5-clinician-export-encrypted',
             kdf: 'PBKDF2-SHA256',
@@ -734,7 +887,10 @@
             approval_before_claim: 'approbation antérieure à la demande',
             approval_too_late: 'approbation trop ancienne (plus de 30 jours)',
             other_practitioner: 'approbation d’un autre praticien',
-            revoked: 'praticien révoqué'
+            revoked: 'praticien révoqué',
+            bad_delegation: 'autorisation de session illisible',
+            delegation_expired: 'autorisation de session expirée — scannez à nouveau le badge',
+            delegation_future: 'autorisation de session datée dans le futur'
         };
         return labels[reason] || 'vérification impossible';
     }
@@ -746,6 +902,12 @@
         BADGE_PREFIX,
         SESSION_CLAIM_PREFIX,
         SESSION_APPROVAL_PREFIX,
+        SESSION_BADGE_PREFIX,
+        SESSION_BADGE_MS,
+        createSessionBadge,
+        decodeSessionBadge,
+        validateSessionDelegation,
+        verifySessionDelegation,
         MAX_CLAIM_ITEMS,
         REVOCATION_URL,
         GRACE_DAYS,

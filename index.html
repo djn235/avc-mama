@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#059669">
-    <title>Pilulier Maman - Version Modulaire</title>
+    <title>Dwaya - Version Modulaire</title>
     <!-- Content Security Policy & Referrer Policy -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
     <meta name="referrer" content="no-referrer">
@@ -12,8 +12,46 @@
     <link rel="apple-touch-icon" href="icon.svg">
     <link rel="manifest" href="manifest.json">
     <link rel="stylesheet" href="style.css">
+    <script src="ui-prefs.js"></script>
+    <script src="consent.js"></script>
 </head>
 <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-full flex flex-col transition-colors duration-200">
+
+    <a href="#mainContent" class="skip-link">Aller au contenu principal</a>
+
+    <!-- Écran d'information et de consentement (loi 18-07, art. 7 et 32).
+         Bloque l'application tant que la personne n'a pas accepté. -->
+    <div id="consentGate" class="consent-gate" role="dialog" aria-modal="true" aria-labelledby="consentTitle" aria-describedby="consentIntro">
+        <div class="consent-panel">
+            <h2 id="consentTitle" data-consent-title class="consent-title">Avant de commencer</h2>
+            <p id="consentIntro" class="consent-text">
+                Cette application garde des informations de santé sur votre téléphone. Elle a besoin de votre accord pour cela.
+            </p>
+
+            <ul class="consent-list">
+                <li><strong>Qui décide :</strong> Nassim Zoghbi, auto-entrepreneur, Alger, Algérie. Contact : Nassim.zoghbi@gmail.com.</li>
+                <li><strong>Quelles données :</strong> noms des médicaments, doses, horaires, prises notées, votre fiche patient (nom, date de naissance, groupe sanguin, allergies, contact d’urgence) et le nom des professionnels de santé qui ont signé.</li>
+                <li><strong>Pourquoi :</strong> vous rappeler vos prises, afficher votre suivi et montrer votre fiche à un professionnel de santé.</li>
+                <li><strong>Où :</strong> seulement dans ce navigateur, dans un coffre chiffré avec votre phrase secrète. L’application n’envoie rien sur Internet.</li>
+                <li><strong>Combien de temps :</strong> jusqu’à ce que vous effaciez tout avec le bouton « Réinitialiser tout ».</li>
+                <li><strong>Vos droits :</strong> voir, corriger ou effacer vos données, et retirer votre accord à tout moment. Écrivez à Nassim.zoghbi@gmail.com. Vous pouvez aussi saisir l’ANPDP en Algérie.</li>
+                <li><strong>Important :</strong> cette application ne remplace pas un médecin. Les rappels n’empêchent pas une prise oubliée.</li>
+            </ul>
+
+            <p class="consent-text-small">
+                Plus de détails dans <a href="legal.html" class="underline font-semibold">les conditions d’utilisation et la confidentialité</a>.
+            </p>
+
+            <div class="consent-actions">
+                <button type="button" data-consent-accept class="consent-accept">J’accepte et je continue</button>
+                <button type="button" data-consent-refuse class="consent-refuse">Je refuse</button>
+            </div>
+
+            <p data-consent-refusal role="status" hidden class="consent-refusal-note">
+                Sans votre accord, l’application ne peut pas fonctionner : aucun médicament ne sera enregistré. Vous pouvez fermer cet onglet. Ce choix n’efface rien ; les données déjà enregistrées restent sur le téléphone.
+            </p>
+        </div>
+    </div>
 
     <!-- Header -->
     <header class="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-0 z-30 shadow-sm">
@@ -23,7 +61,7 @@
                     💊
                 </div>
                 <div>
-                    <h1 class="text-xl font-bold tracking-tight">Pilulier Maman</h1>
+                    <h1 class="text-xl font-bold tracking-tight">Dwaya</h1>
                     <div class="flex flex-wrap items-center gap-1.5 text-xs">
                         <span id="roleBadge" class="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-medium">Patient</span>
                         <span id="netStatus" class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">En ligne</span>
@@ -38,15 +76,21 @@
                 <button id="btnLockVault" class="px-2.5 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-800 text-amber-800 dark:text-amber-200 text-xs font-bold hidden transition cursor-pointer" title="Verrouiller le coffre">
                     🔒 Verrouiller
                 </button>
-                <button id="btnToggleNotifications" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm transition cursor-pointer" title="Activer les rappels et alertes de prise">
+                <button id="btnToggleNotifications" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm transition cursor-pointer" title="Activer les rappels et alertes de prise" aria-label="Activer les rappels et alertes de prise">
                     🔔
                 </button>
-                <button id="btnZoomToggle" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-bold text-sm transition cursor-pointer" title="Taille du texte">
+                <button id="btnZoomToggle" type="button" data-pref="zoom" aria-pressed="false" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-bold text-sm transition cursor-pointer" title="Agrandir le texte" aria-label="Agrandir le texte">
                     A+ / A-
                 </button>
-                <button id="btnThemeToggle" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm transition cursor-pointer" title="Changer le thème">
+                <button id="btnThemeToggle" type="button" data-pref="theme" data-pref-glyph aria-pressed="false" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm transition cursor-pointer" title="Passer au thème sombre" aria-label="Passer au thème sombre">
                     🌙
                 </button>
+                <a href="pro.html" class="nav-link px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-medium text-sm transition">
+                    🩺 Espace praticien
+                </a>
+                <a href="start.html" class="nav-link px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-medium text-sm transition">
+                    Accueil
+                </a>
                 <button id="btnSwitchRole" class="px-3 py-2 rounded-lg bg-emerald-600 text-white font-medium text-sm hover:bg-emerald-700 transition cursor-pointer">
                     Changer de vue
                 </button>
@@ -55,14 +99,14 @@
     </header>
 
     <!-- Main Content -->
-    <main class="flex-1 max-w-4xl w-full mx-auto p-4 space-y-6">
+    <main id="mainContent" tabindex="-1" class="flex-1 max-w-4xl w-full mx-auto p-4 space-y-6">
 
         <!-- Print Prescription Header (visible only on physical print) -->
         <div id="printPrescriptionHeader" class="hidden mb-6 border-b-2 border-slate-900 pb-3">
             <div class="flex justify-between items-start">
                 <div>
-                    <h2 class="text-2xl font-black uppercase tracking-tight text-slate-900">Ordonnance Médicale & Posologie</h2>
-                    <p class="text-xs text-slate-600 font-medium">Pilulier Maman - Plan de traitement sécurisé</p>
+                    <h2 class="text-2xl font-black uppercase tracking-tight text-slate-900">Suivi des médicaments et posologie</h2>
+                    <p class="text-xs text-slate-600 font-medium">Dwaya — document de suivi, ne remplace pas une ordonnance</p>
                 </div>
                 <div class="text-right text-xs text-slate-600">
                     <p id="printPrescriptionDate" class="font-semibold"></p>
@@ -76,7 +120,7 @@
             <div class="flex items-center space-x-3">
                 <span class="text-2xl">🔒</span>
                 <div>
-                    <h2 class="font-bold text-amber-900 dark:text-amber-200">Coffre-fort d'ordonnance verrouillé</h2>
+                    <h2 class="font-bold text-amber-900 dark:text-amber-200">Coffre-fort des médicaments verrouillé</h2>
                     <p class="text-xs text-amber-700 dark:text-amber-400">Veuillez déverrouiller le coffre avec le PIN master pour accéder aux données cryptées AES-256-GCM.</p>
                 </div>
             </div>
@@ -143,7 +187,10 @@
                 <div id="practitionerSessionBanner" class="hidden mb-3 p-2.5 rounded-lg border bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <span id="practitionerSessionText"></span>
-                        <button type="button" id="btnEndPractitionerSession" class="px-2.5 py-1 rounded-lg bg-white/70 dark:bg-slate-800 text-emerald-800 dark:text-emerald-200 font-semibold cursor-pointer">Terminer la session</button>
+                        <div class="flex items-center gap-2">
+                            <button type="button" id="btnSignSession" class="hidden px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer hover:bg-emerald-700">✍️ Signer les ajouts</button>
+                            <button type="button" id="btnEndPractitionerSession" class="px-2.5 py-1 rounded-lg bg-white/70 dark:bg-slate-800 text-emerald-800 dark:text-emerald-200 font-semibold cursor-pointer">Terminer la session</button>
+                        </div>
                     </div>
                 </div>
 
@@ -164,6 +211,9 @@
                     <button type="button" id="btnExportDiagnostics" title="Exporter les codes d’erreur techniques, sans données de santé" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
                         <span>Exporter les diagnostics</span>
                     </button>
+                    <button type="button" id="btnCaregiverSummary" title="Résumé en lecture seule pour l'aidant familial (Premium Famille)" class="px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 font-semibold text-emerald-700 dark:text-emerald-300 flex items-center space-x-1 cursor-pointer">
+                        <span>👨‍👩‍👧 Résumé aidant</span>
+                    </button>
                     <button type="button" id="btnResetAllData" title="Effacer définitivement le coffre, l'historique et les réglages de cet appareil" class="px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 hover:bg-rose-200 dark:hover:bg-rose-900 font-semibold text-rose-700 dark:text-rose-300 flex items-center space-x-1 cursor-pointer">
                         <span>🗑️ Réinitialiser tout</span>
                     </button>
@@ -175,7 +225,10 @@
                         <span>🔑 Changer le code PIN</span>
                     </button>
                     <button type="button" id="btnPrintPrescription" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
-                        <span>🖨️ Imprimer l'ordonnance</span>
+                        <span>🖨️ Imprimer le suivi</span>
+                    </button>
+                    <button type="button" id="btnOpenPatientId" class="px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 font-semibold text-emerald-800 dark:text-emerald-200 flex items-center space-x-1 cursor-pointer">
+                        <span>🪪 Ma fiche patient</span>
                     </button>
                 </div>
             </div>
@@ -235,7 +288,7 @@
             </div>
         </section>
 
-        <!-- Vue : praticiens et ordonnances -->
+        <!-- Vue : praticiens et suivi -->
         <section id="viewPractitioners" class="hidden space-y-6">
             <div class="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm">
                 <h2 class="text-lg font-bold mb-1">Mes praticiens</h2>
@@ -269,8 +322,8 @@
                 <div class="mt-4 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     <p class="text-xs font-semibold mb-1">Signer les ajouts en attente</p>
                     <p class="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                        Un médicament ajouté pendant une session est verrouillé et attribué. La signature réelle se fait sur
-                        l’appareil du praticien : demandez le code, faites-le signer, puis collez l’approbation ici.
+                        Avec le badge affiché à l’écran, le praticien signe en un scan : utilisez « Signer les ajouts ».
+                        Le code ci-dessous reste un secours quand le badge ne peut pas être scanné.
                     </p>
                     <div id="pendingSignatureList" class="space-y-2 mb-2">
                         <p class="text-slate-400 text-sm">Aucune entrée n’attend de signature.</p>
@@ -297,7 +350,7 @@
                 </div>
 
                 <p class="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
-                    Le badge et la signature se trouvent dans l’<a href="pro.html" class="underline font-semibold">espace praticien</a>,
+                    Le badge et la signature se trouvent dans l’<a href="pro.html" class="underline font-semibold text-emerald-700 dark:text-emerald-300">espace praticien</a>,
                     sur l’appareil du praticien. Cette application ne contient aucune clé de praticien.
                 </p>
             </div>
@@ -313,9 +366,69 @@
                 <p>Avant de partager l’application, la personne responsable des données dans la famille doit ajouter ses coordonnées et vérifier cette notice pour le mode de partage prévu.</p>
                 <p>Pour un hébergement public, utilisez un domaine dédié et un hébergeur configurant les en-têtes HTTP de sécurité (<code>X-Frame-Options: DENY</code>, <code>Content-Security-Policy: frame-ancestors 'none'</code>, <code>X-Content-Type-Options: nosniff</code>) afin d’isoler l’origine et d’empêcher l’intégration en iframe.</p>
                 <p class="text-xs text-slate-500 dark:text-slate-400">Cette notice décrit le fonctionnement local actuel; elle ne remplace pas une politique de confidentialité pour une diffusion publique.</p>
+                <p class="text-xs"><a href="legal.html" class="underline font-semibold text-emerald-700 dark:text-emerald-300">Conditions d’utilisation, confidentialité, cookies et avis médical</a></p>
             </div>
         </details>
     </main>
+
+    <!-- Modal : fiche patient et QR d'identité -->
+    <div id="modalPatientId" role="dialog" aria-modal="true" aria-labelledby="patientIdTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
+            <h2 id="patientIdTitle" class="text-lg font-bold mb-1">Ma fiche patient</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                Ces informations restent dans votre coffre chiffré. Le QR présente votre identité à un professionnel de santé, sans connexion.
+            </p>
+            <form id="formPatientId" class="space-y-2">
+                <div>
+                    <label for="patientIdName" class="block text-xs font-semibold mb-1">Nom et prénom</label>
+                    <input id="patientIdName" type="text" maxlength="80" placeholder="ex: Fatima Benali" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label for="patientIdBirth" class="block text-xs font-semibold mb-1">Date de naissance</label>
+                        <input id="patientIdBirth" type="date" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                    </div>
+                    <div>
+                        <label for="patientIdBlood" class="block text-xs font-semibold mb-1">Groupe sanguin</label>
+                        <select id="patientIdBlood" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                            <option value="">Inconnu</option>
+                            <option value="A+">A+</option><option value="A-">A−</option>
+                            <option value="B+">B+</option><option value="B-">B−</option>
+                            <option value="AB+">AB+</option><option value="AB-">AB−</option>
+                            <option value="O+">O+</option><option value="O-">O−</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label for="patientIdAllergies" class="block text-xs font-semibold mb-1">Allergies et précautions</label>
+                    <textarea id="patientIdAllergies" rows="2" maxlength="300" placeholder="ex: pénicilline, lactose" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500"></textarea>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label for="patientIdContactName" class="block text-xs font-semibold mb-1">Contact d’urgence</label>
+                        <input id="patientIdContactName" type="text" maxlength="80" placeholder="ex: Karim (fils)" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                    </div>
+                    <div>
+                        <label for="patientIdContactPhone" class="block text-xs font-semibold mb-1">Téléphone</label>
+                        <input id="patientIdContactPhone" type="tel" maxlength="40" placeholder="ex: 0550 00 00 00" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                    </div>
+                </div>
+                <div>
+                    <label for="patientIdDoctor" class="block text-xs font-semibold mb-1">Médecin traitant</label>
+                    <input id="patientIdDoctor" type="text" maxlength="120" placeholder="ex: Dr. Amine Benali" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div class="flex justify-center pt-2">
+                    <canvas id="patientIdCanvas" role="img" aria-label="QR de la fiche patient" class="rounded-lg border border-slate-200 dark:border-slate-600 bg-white"></canvas>
+                </div>
+                <p id="patientIdMessage" class="text-[11px] text-slate-500 dark:text-slate-400 mt-2"></p>
+                <div class="flex justify-end gap-2 pt-1">
+                    <button type="button" id="btnPatientIdClose" class="px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-sm font-semibold cursor-pointer">Fermer</button>
+                    <button type="button" id="btnPatientIdPrint" class="px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-sm font-semibold cursor-pointer">Imprimer</button>
+                    <button type="submit" id="btnPatientIdSave" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 cursor-pointer">Enregistrer</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- Modal PIN Master & Cryptage -->
     <div id="modalPin" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
@@ -374,6 +487,37 @@
                         </select>
                     </div>
                 </div>
+                <div class="grid grid-cols-2 gap-2 items-end">
+                    <div>
+                        <label for="medPillColor" class="block text-xs font-semibold mb-1">Couleur de la pastille</label>
+                        <select id="medPillColor" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                            <option value="auto">Automatique</option>
+                            <option value="white">Blanc</option>
+                            <option value="yellow">Jaune</option>
+                            <option value="orange">Orange</option>
+                            <option value="red">Rouge</option>
+                            <option value="blue">Bleu</option>
+                            <option value="green">Vert</option>
+                            <option value="pink">Rose</option>
+                            <option value="brown">Marron</option>
+                            <option value="purple">Violet</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="medPillShape" class="block text-xs font-semibold mb-1">Forme</label>
+                        <select id="medPillShape" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
+                            <option value="auto">Automatique</option>
+                            <option value="round">Ronde</option>
+                            <option value="oval">Oval</option>
+                            <option value="capsule">Gélule</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span>Aperçu :</span>
+                    <span id="medPillPreview" class="flex items-center"></span>
+                </div>
+
                 <div id="medTimesGroup">
                     <label for="medTimes" class="block text-xs font-semibold mb-1">Heure(s) de prise (séparées par une virgule)</label>
                     <input type="text" id="medTimes" placeholder="ex: 08:00 ou 08:00, 20:00" class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500">
