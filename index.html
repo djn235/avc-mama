@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#059669">
-    <title>Dwaya - Version Modulaire</title>
+    <title>Pilulier Maman - Version Modulaire</title>
     <!-- Content Security Policy & Referrer Policy -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com; font-src 'self'; img-src 'self' data: https://*.tile.openstreetmap.org; connect-src 'self' https://overpass-api.de https://unpkg.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';">
     <meta name="referrer" content="no-referrer">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
     <link rel="apple-touch-icon" href="icon.svg">
@@ -14,6 +14,21 @@
     <link rel="stylesheet" href="style.css">
     <script src="ui-prefs.js"></script>
     <script src="consent.js"></script>
+    <script src="i18n.js"></script>
+    <script src="medical-records.js"></script>
+    <script src="support.js"></script>
+    <script src="maps.js"></script>
+    <script src="push-notifications.js"></script>
+    <script>
+      document.addEventListener('DOMContentLoaded', function() {
+        var sel = document.getElementById('langSelect');
+        if (!sel || !window.DwayaI18n) return;
+        sel.value = window.DwayaI18n.getCurrentLanguage();
+        sel.addEventListener('change', function() {
+          window.DwayaI18n.setLanguage(sel.value);
+        });
+      });
+    </script>
 </head>
 <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 min-h-full flex flex-col transition-colors duration-200">
 
@@ -61,7 +76,7 @@
                     💊
                 </div>
                 <div>
-                    <h1 class="text-xl font-bold tracking-tight">Dwaya</h1>
+                    <h1 class="text-xl font-bold tracking-tight">Pilulier Maman</h1>
                     <div class="flex flex-wrap items-center gap-1.5 text-xs">
                         <span id="roleBadge" class="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 font-medium">Patient</span>
                         <span id="netStatus" class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">En ligne</span>
@@ -85,6 +100,11 @@
                 <button id="btnThemeToggle" type="button" data-pref="theme" data-pref-glyph aria-pressed="false" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-sm transition cursor-pointer" title="Passer au thème sombre" aria-label="Passer au thème sombre">
                     🌙
                 </button>
+                <select id="langSelect" class="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-sm cursor-pointer border-0" aria-label="Language">
+                    <option value="fr">🇫🇷 FR</option>
+                    <option value="ar">🇸🇦 AR</option>
+                    <option value="en">🇬🇧 EN</option>
+                </select>
                 <a href="pro.html" class="nav-link px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-medium text-sm transition">
                     🩺 Espace praticien
                 </a>
@@ -106,7 +126,7 @@
             <div class="flex justify-between items-start">
                 <div>
                     <h2 class="text-2xl font-black uppercase tracking-tight text-slate-900">Suivi des médicaments et posologie</h2>
-                    <p class="text-xs text-slate-600 font-medium">Dwaya — document de suivi, ne remplace pas une ordonnance</p>
+                    <p class="text-xs text-slate-600 font-medium">Pilulier Maman — document de suivi, ne remplace pas une ordonnance</p>
                 </div>
                 <div class="text-right text-xs text-slate-600">
                     <p id="printPrescriptionDate" class="font-semibold"></p>
@@ -211,9 +231,6 @@
                     <button type="button" id="btnExportDiagnostics" title="Exporter les codes d’erreur techniques, sans données de santé" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1 cursor-pointer">
                         <span>Exporter les diagnostics</span>
                     </button>
-                    <button type="button" id="btnCaregiverSummary" title="Résumé en lecture seule pour l'aidant familial (Premium Famille)" class="px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 font-semibold text-emerald-700 dark:text-emerald-300 flex items-center space-x-1 cursor-pointer">
-                        <span>👨‍👩‍👧 Résumé aidant</span>
-                    </button>
                     <button type="button" id="btnResetAllData" title="Effacer définitivement le coffre, l'historique et les réglages de cet appareil" class="px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 hover:bg-rose-200 dark:hover:bg-rose-900 font-semibold text-rose-700 dark:text-rose-300 flex items-center space-x-1 cursor-pointer">
                         <span>🗑️ Réinitialiser tout</span>
                     </button>
@@ -231,6 +248,41 @@
                         <span>🪪 Ma fiche patient</span>
                     </button>
                 </div>
+            </div>
+        </section>
+
+        <!-- Feature: Medical Records -->
+        <section id="viewMedicalRecords" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-lg font-bold">🩺 Dossier médical</h2>
+                <button id="btnToggleMedRec" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer">Afficher</button>
+            </div>
+            <div id="medicalRecordsPanel" class="hidden space-y-3">
+                <div id="medicalRecordsVitalsForm"></div>
+                <div id="medicalRecordsList"></div>
+            </div>
+        </section>
+
+        <!-- Feature: Maps -->
+        <section id="viewMaps" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-lg font-bold">🗺️ Carte — Pharmacies & Cliniques</h2>
+                <button id="btnToggleMaps" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer">Afficher</button>
+            </div>
+            <div id="mapsPanel" class="hidden">
+                <div id="mapsContainer"></div>
+            </div>
+        </section>
+
+        <!-- Feature: Support -->
+        <section id="viewSupport" class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+                <h2 class="text-lg font-bold">💬 Support</h2>
+                <button id="btnToggleSupport" type="button" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-sm font-semibold hover:bg-slate-200 dark:hover:bg-slate-600 cursor-pointer">Afficher</button>
+            </div>
+            <div id="supportPanel" class="hidden space-y-3">
+                <div id="supportBotContainer"></div>
+                <div id="supportTicketsContainer"></div>
             </div>
         </section>
 

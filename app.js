@@ -231,7 +231,7 @@ function exportDiagnostics() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Diagnostics_Dwaya_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `Diagnostics_Pilulier_Maman_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -374,11 +374,11 @@ const AppState = {
     sessionSigningKey: null,
     // Fiche patient (identité déclarée), chiffrée avec le reste du coffre.
     patientProfile: { ...EMPTY_PATIENT_PROFILE },
+    // Dossier médical étendu (signes vitaux, analyses, imagerie, examens) — chiffré dans le coffre.
+    medicalRecords: [],
     // Badge reçu par lien (caméra du téléphone), appliqué après déverrouillage.
     pendingBadge: null,
     // V5 : métadonnées du coffre (horloge, liste de révocation).
-    // Cette application ne contient ni clé privée ni licence de praticien :
-    // elles vivent dans l'espace praticien (pro.html), sur l'appareil du praticien.
     meta: null,
     persistedSnapshot: null,
     pendingTargetRole: null,
@@ -391,6 +391,8 @@ const AppState = {
     vaultEpoch: 0,
     framedBlocked: false
 };
+
+window.AppState = AppState;
 
 let visibleHistoryCount = 50;
 
@@ -496,7 +498,6 @@ const el = {
     btnPrintPrescription: document.getElementById('btnPrintPrescription'),
     btnExportHistoryCsv: document.getElementById('btnExportHistoryCsv'),
     btnExportDiagnostics: document.getElementById('btnExportDiagnostics'),
-    btnCaregiverSummary: document.getElementById('btnCaregiverSummary'),
     btnResetAllData: document.getElementById('btnResetAllData')
 };
 
@@ -529,8 +530,8 @@ function startApp() {
             el.lockedVaultBanner.setAttribute('role', 'alert');
             const heading = el.lockedVaultBanner.querySelector('h2, h3');
             const message = el.lockedVaultBanner.querySelector('p');
-            if (heading) heading.textContent = 'Affichage intégré bloqué par sécurité';
-            if (message) message.textContent = 'Pour protéger vos données de santé contre le détournement de clic, ouvrez Dwaya directement dans son propre onglet.';
+            if (heading) heading.textContent = window.DwayaI18n.t('embedded_blocked');
+            if (message) message.textContent = window.DwayaI18n.t('embedded_blocked_desc');
             if (el.btnUnlockVault) el.btnUnlockVault.disabled = true;
             if (el.cryptoStatus) el.cryptoStatus.disabled = true;
             if (el.btnSwitchRole) el.btnSwitchRole.disabled = true;
@@ -547,8 +548,8 @@ function startApp() {
             el.lockedVaultBanner.setAttribute('role', 'alert');
             const heading = el.lockedVaultBanner.querySelector('h2, h3');
             const message = el.lockedVaultBanner.querySelector('p');
-            if (heading) heading.textContent = 'Stockage indisponible ou endommagé';
-            if (message) message.textContent = `${error.message} Ne videz pas les données du navigateur : cela pourrait supprimer le coffre. Une sauvegarde devra être restaurée après récupération de l’accès au stockage.`;
+            if (heading) heading.textContent = window.DwayaI18n.t('storage_unavailable');
+            if (message) message.textContent = window.DwayaI18n.t('storage_error', { error: error.message });
             if (el.btnUnlockVault) el.btnUnlockVault.disabled = true;
             if (el.cryptoStatus) el.cryptoStatus.disabled = true;
         }
@@ -562,6 +563,9 @@ function startApp() {
     startIdleMonitor();
     initMedicationTimer();
     checkRevocations();
+
+    // Wire up new feature modules
+    setupNewFeatureModules();
 
     // Keep Web Audio context active across user interactions
     const unlockAudio = () => SoundFX.ensureActive();
@@ -715,6 +719,117 @@ function updateNotificationButtonUI() {
     }
 }
 
+function setupNewFeatureModules() {
+    // Medical records toggle
+    const btnToggleMedRec = document.getElementById('btnToggleMedRec');
+    const medicalRecordsPanel = document.getElementById('medicalRecordsPanel');
+    if (btnToggleMedRec && medicalRecordsPanel) {
+        btnToggleMedRec.addEventListener('click', () => {
+            const hidden = medicalRecordsPanel.classList.contains('hidden');
+            medicalRecordsPanel.classList.toggle('hidden');
+            btnToggleMedRec.textContent = hidden ? 'Masquer' : 'Afficher';
+            if (hidden) {
+                if (window.DwayaMedicalRecords) {
+                    window.DwayaMedicalRecords.createVitalsForm('medicalRecordsVitalsForm');
+                    if (window.renderMedicalRecords) window.renderMedicalRecords('medicalRecordsList');
+                }
+            }
+        });
+    }
+
+    // Maps toggle
+    const btnToggleMaps = document.getElementById('btnToggleMaps');
+    const mapsPanel = document.getElementById('mapsPanel');
+    if (btnToggleMaps && mapsPanel) {
+        btnToggleMaps.addEventListener('click', () => {
+            const hidden = mapsPanel.classList.contains('hidden');
+            mapsPanel.classList.toggle('hidden');
+            btnToggleMaps.textContent = hidden ? 'Masquer' : 'Afficher';
+            if (hidden && window.DwayaMaps) {
+                window.DwayaMaps.renderMapsUI('mapsContainer');
+            }
+        });
+    }
+
+    // Support toggle
+    const btnToggleSupport = document.getElementById('btnToggleSupport');
+    const supportPanel = document.getElementById('supportPanel');
+    if (btnToggleSupport && supportPanel) {
+        btnToggleSupport.addEventListener('click', () => {
+            const hidden = supportPanel.classList.contains('hidden');
+            supportPanel.classList.toggle('hidden');
+            btnToggleSupport.textContent = hidden ? 'Masquer' : 'Afficher';
+            if (hidden && window.DwayaSupport) {
+                window.DwayaSupport.renderSupportBot('supportBotContainer');
+                window.DwayaSupport.renderTickets('supportTicketsContainer');
+            }
+        });
+    }
+
+    // Medical records changed → persist vault
+    window.addEventListener('dwaya:medicalrecordschanged', () => {
+        if (window.AppState && window.AppState.isUnlocked) {
+            if (window.AppState.medicalRecords) {
+                // sync from module
+                if (window.DwayaMedicalRecords && window.DwayaMedicalRecords.getRecords) {
+                    window.AppState.medicalRecords = window.DwayaMedicalRecords.getRecords();
+                }
+            }
+            persistVault();
+        }
+    });
+
+    // Language change → update notification text etc.
+    window.addEventListener('dwaya:langchange', () => {
+        if (window.AppState && window.AppState.isUnlocked) {
+            renderAll();
+        }
+    });
+
+    // Notification permission toggle → use DwayaPushNotifications
+    if (el.btnToggleNotifications) {
+        // Override the click handler to use the module
+        const originalHandler = el.btnToggleNotifications.onclick;
+        el.btnToggleNotifications.onclick = async () => {
+            if (!AppState.notificationsEnabled) {
+                AppState.notificationsEnabled = true;
+                if (window.DwayaPushNotifications) {
+                    const granted = await window.DwayaPushNotifications.requestPermission();
+                    if (!granted) {
+                        // fall back to native
+                        if ('Notification' in window && Notification.permission === 'default') {
+                            try { await Notification.requestPermission(); } catch (_) { recordDiagnostic('notification_permission_failed'); }
+                        }
+                    }
+                } else {
+                    if ('Notification' in window && Notification.permission === 'default') {
+                        try { await Notification.requestPermission(); } catch (_) { recordDiagnostic('notification_permission_failed'); }
+                    }
+                }
+                if ('Notification' in window && Notification.permission !== 'granted') {
+                    alert("Les rappels sonores sont activés, mais les notifications système sont bloquées par le navigateur.");
+                }
+            } else {
+                AppState.notificationsEnabled = false;
+                if (window.DwayaPushNotifications) {
+                    window.DwayaPushNotifications.disable();
+                }
+            }
+            storageSet('notifications_enabled', AppState.notificationsEnabled ? 'true' : 'false');
+            // Sync module state
+            if (window.DwayaPushNotifications && window.DwayaPushNotifications.isEnabled) {
+                if (AppState.notificationsEnabled && !window.DwayaPushNotifications.isEnabled()) {
+                    // module not enabled but app state is; request permission already done above
+                }
+            }
+            updateNotificationButtonUI();
+            if (AppState.notificationsEnabled) {
+                SoundFX.playAlert();
+            }
+        };
+    }
+}
+
 function setupDateNavigation() {
     updateDateDisplay();
 
@@ -824,8 +939,12 @@ function checkDueMedications() {
             if (!AppState.alertedDoses.has(alertKey)) {
                 AppState.alertedDoses.add(alertKey);
                 SoundFX.playAlert();
-                if ('Notification' in window && Notification.permission === 'granted') {
-                    new Notification("💊 Rappel Dwaya", {
+                if (window.DwayaPushNotifications && window.DwayaPushNotifications.isEnabled()) {
+                    window.DwayaPushNotifications.showNotification("💊 Rappel Pilulier Maman", `Une prise est prévue à ${dose.time}. Ouvrez l'application pour consulter le détail.`, {
+                        tag: 'dwaya-med-' + (med.name || 'med')
+                    });
+                } else if ('Notification' in window && Notification.permission === 'granted') {
+                    new Notification("💊 Rappel Pilulier Maman", {
                         body: `Une prise est prévue à ${dose.time}. Ouvrez l'application pour consulter le détail.`,
                         icon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💊</text></svg>"
                     });
@@ -896,10 +1015,10 @@ function initCryptoSalt() {
 function setupNetworkListeners() {
     const updateNet = () => {
         if (navigator.onLine) {
-            el.netStatus.textContent = "En ligne";
+            el.netStatus.textContent = window.DwayaI18n.t('online');
             el.netStatus.className = "px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300";
         } else {
-            el.netStatus.textContent = "Hors ligne";
+            el.netStatus.textContent = window.DwayaI18n.t('offline');
             el.netStatus.className = "px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200";
         }
     };
@@ -963,11 +1082,11 @@ function openPinModal(targetRole = AppState.currentRole) {
     }
     if (el.pinModalDescription) {
         el.pinModalDescription.textContent = hasVault
-            ? 'Saisissez votre phrase secrète pour déverrouiller votre coffre chiffré.'
-            : 'Créez une phrase secrète d’au moins 12 caractères variés et confirmez-la. Sans cette phrase secrète, le coffre ne peut pas être récupéré ; gardez une sauvegarde sûre.';
+            ? window.DwayaI18n.t('enter_pin_desc')
+            : window.DwayaI18n.t('create_pin_desc');
     }
     if (el.btnSubmitPinText) {
-        el.btnSubmitPinText.textContent = hasVault ? 'Déverrouiller' : 'Créer le coffre';
+        el.btnSubmitPinText.textContent = hasVault ? window.DwayaI18n.t('unlock') : window.DwayaI18n.t('create_vault');
     }
     if (el.pinError) el.pinError.classList.add('hidden');
     openModal(el.modalPin);
@@ -1011,7 +1130,7 @@ function lockVault() {
     if (el.modalChangePin && !el.modalChangePin.classList.contains('hidden')) closeModal(el.modalChangePin);
 
     if (el.cryptoStatus) {
-        el.cryptoStatus.textContent = "🔒 Verrouillé";
+        el.cryptoStatus.textContent = window.DwayaI18n.t('locked') + ' ' + window.DwayaI18n.t('vault');
         el.cryptoStatus.setAttribute('aria-label', "État du coffre : Verrouillé. Cliquer pour déverrouiller.");
         el.cryptoStatus.className = "px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 text-xs font-medium cursor-pointer";
     }
@@ -1124,7 +1243,7 @@ function setupEventListeners() {
             if (Date.now() < lockout.blockedUntil) {
                 const waitSecs = Math.ceil((lockout.blockedUntil - Date.now()) / 1000);
                 if (el.changePinError) {
-                    el.changePinError.textContent = `Trop de tentatives. Réessayez dans ${waitSecs} s.`;
+                    el.changePinError.textContent = window.DwayaI18n.t('too_many_attempts', { waitSecs });
                     el.changePinError.classList.remove('hidden');
                 }
                 return;
@@ -1151,7 +1270,6 @@ function setupEventListeners() {
         el.btnExportJson.onclick = () => exportVaultJson();
     }
     if (el.btnExportDiagnostics) el.btnExportDiagnostics.onclick = () => exportDiagnostics();
-    if (el.btnCaregiverSummary) el.btnCaregiverSummary.onclick = () => exportCaregiverSummary();
     if (el.btnResetAllData) el.btnResetAllData.onclick = () => resetAllUserData();
 
     if (el.inputImportJson) {
@@ -1210,7 +1328,7 @@ function setupEventListeners() {
             if (AppState.framedBlocked) return;
             if (AppState.storageUnavailable || !AppState.salt) {
                 if (el.pinError) {
-                    el.pinError.textContent = 'Stockage local indisponible ou endommagé. Le coffre n’a pas été modifié.';
+                    el.pinError.textContent = window.DwayaI18n.t('storage_unavailable');
                     el.pinError.classList.remove('hidden');
                 }
                 return;
@@ -1219,7 +1337,7 @@ function setupEventListeners() {
             if (Date.now() < lockout.blockedUntil) {
                 const waitSecs = Math.ceil((lockout.blockedUntil - Date.now()) / 1000);
                 if (el.pinError) {
-                    el.pinError.textContent = `Trop de tentatives. Réessayez dans ${waitSecs} s.`;
+                    el.pinError.textContent = window.DwayaI18n.t('too_many_attempts', { waitSecs });
                     el.pinError.classList.remove('hidden');
                 }
                 return;
@@ -1228,7 +1346,7 @@ function setupEventListeners() {
             const pin = el.inputPin ? el.inputPin.value : '';
             if (!pin || pin.trim().length === 0) {
                 if (el.pinError) {
-                    el.pinError.textContent = 'Veuillez saisir votre phrase secrète.';
+                    el.pinError.textContent = window.DwayaI18n.t('enter_pin');
                     el.pinError.classList.remove('hidden');
                 }
                 if (el.inputPin) el.inputPin.focus();
@@ -1241,7 +1359,7 @@ function setupEventListeners() {
             let hasExistingVault = false;
             const unlockEpoch = AppState.vaultEpoch;
             if (submitBtn) submitBtn.disabled = true;
-            if (btnText) btnText.textContent = 'Déchiffrement...';
+            if (btnText) btnText.textContent = window.DwayaI18n.t('decrypting');
             if (spinner) spinner.classList.remove('hidden');
 
             try {
@@ -1284,7 +1402,7 @@ function setupEventListeners() {
                 // Contrôle des révocations au déverrouillage (au plus une fois par 30 jours).
                 checkRevocations();
                 if (el.cryptoStatus) {
-                    el.cryptoStatus.textContent = "🔓 Déverrouillé";
+                    el.cryptoStatus.textContent = window.DwayaI18n.t('unlocked') + ' ' + window.DwayaI18n.t('vault');
                     el.cryptoStatus.setAttribute('aria-label', "État du coffre : Déverrouillé. Cliquer pour verrouiller.");
                     el.cryptoStatus.className = "px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-xs font-medium cursor-pointer";
                 }
@@ -1483,7 +1601,7 @@ function exportVaultJson() {
     if (!AppState.isUnlocked) return;
     if (!window.confirm('Cette sauvegarde JSON contient vos médicaments, votre historique, vos entrées archivées et vos praticiens en texte lisible. Enregistrez-la uniquement dans un emplacement privé. Continuer ?')) return;
     const backupData = {
-        app: "Dwaya",
+        app: "Pilulier Maman",
         version: "2.2",
         exportedAt: new Date().toISOString(),
         medications: AppState.medications,
@@ -1497,7 +1615,7 @@ function exportVaultJson() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Dwaya_Sauvegarde_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `Pilulier_Maman_Sauvegarde_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -1768,9 +1886,8 @@ async function importVaultJson(file) {
             alert('Format invalide : propriétés inattendues dans la sauvegarde JSON.');
             return;
         }
-        const ALLOWED_APP_NAMES = new Set(['Dwaya', 'Pilulier Maman']);
-        if (data.app !== undefined && !ALLOWED_APP_NAMES.has(data.app)) {
-            alert('Format invalide : cette sauvegarde ne provient pas de Dwaya.');
+        if (data.app !== undefined && data.app !== 'Pilulier Maman') {
+            alert('Format invalide : cette sauvegarde ne provient pas de Pilulier Maman.');
             return;
         }
         const rawLogs = Array.isArray(data.logs) ? data.logs : [];
@@ -1936,50 +2053,7 @@ function exportHistoryCsv() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Historique_Dwaya_${fileDate}.csv`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
-
-function exportCaregiverSummary() {
-    if (!AppState.isUnlocked) {
-        alert("Veuillez d'abord déverrouiller l'application.");
-        return;
-    }
-    const lines = [];
-    lines.push('Dwaya — Résumé pour l\'aidant familial');
-    lines.push('Généré le ' + new Date().toLocaleString('fr-FR'));
-    lines.push('');
-    lines.push('Médicaments (' + AppState.medications.length + ')');
-    lines.push('----------------------------------------');
-    AppState.medications.forEach(med => {
-        lines.push('- ' + (med.name || '') + ' — ' + (med.dosage || '') +
-            (med.times && med.times.length ? ' — ' + med.times.join(', ') : ''));
-        if (med.attribution && med.attribution.holder) {
-            lines.push('  Ajouté par : ' + med.attribution.holder);
-        }
-    });
-    lines.push('');
-    lines.push('Prises du jour');
-    lines.push('----------------------------------------');
-    const todayKey = window.ScheduleEngine ? window.ScheduleEngine.toDateKey(new Date()) : new Date().toISOString().split('T')[0];
-    const todayLogs = (AppState.logs || []).filter(l => (l.dateKey || '') === todayKey);
-    if (todayLogs.length === 0) {
-        lines.push('Aucune prise enregistrée aujourd\'hui.');
-    } else {
-        todayLogs.forEach(l => {
-            const t = new Date(l.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-            lines.push(t + ' — ' + (l.medName || '') + ' — ' + (l.action || ''));
-        });
-    }
-    lines.push('');
-    lines.push('Ce résumé est en lecture seule. Il ne remplace pas une ordonnance.');
-
-    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'Resume_aidant_Dwaya_' + new Date().toISOString().split('T')[0] + '.txt';
+    a.download = `Historique_Pilulier_Maman_${fileDate}.csv`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -2028,6 +2102,7 @@ async function persistVault(keyInstance = AppState.activeKey, saltInstance = App
         archivedMedications: AppState.archivedMedications,
         practitioners: AppState.practitioners,
         patientProfile: AppState.patientProfile,
+        medicalRecords: AppState.medicalRecords,
         meta: AppState.meta
     };
     try {
@@ -2065,6 +2140,7 @@ function cloneVaultData(data = {
     archivedMedications: AppState.archivedMedications,
     practitioners: AppState.practitioners,
     patientProfile: AppState.patientProfile,
+    medicalRecords: AppState.medicalRecords,
     meta: AppState.meta
 }) {
     return JSON.parse(JSON.stringify(data));
@@ -2232,7 +2308,7 @@ async function savePatientIdForm() {
     fillPatientIdForm();
     refreshPatientIdQr();
     if (el.patientIdMessage) {
-        el.patientIdMessage.textContent = 'Fiche enregistrée dans le coffre chiffré.';
+        el.patientIdMessage.textContent = window.DwayaI18n.t('patient_saved');
         el.patientIdMessage.className = 'text-[11px] text-emerald-700 dark:text-emerald-300 mt-2';
     }
 }
@@ -2288,6 +2364,20 @@ function sanitizeAttribution(raw) {
 }
 
 /** Nettoie les entrées archivées : elles gardent leur attribution, leur motif et le lien de remplacement. */
+function sanitizeMedicalRecords(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .filter(rec => rec && typeof rec === 'object' && !Array.isArray(rec))
+        .filter(rec => typeof rec.id === 'string' && rec.id.trim())
+        .slice(0, 5000)
+        .map(rec => ({
+            id: String(rec.id).trim().slice(0, 80),
+            type: typeof rec.type === 'string' ? rec.type.trim().slice(0, 40) : 'vitals',
+            date: normalizeIsoOrNull(rec.date) || new Date().toISOString(),
+            data: (rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)) ? rec.data : {}
+        }));
+}
+
 function sanitizeArchivedMedications(raw) {
     if (!Array.isArray(raw)) return [];
     return raw
@@ -2735,7 +2825,7 @@ async function importSessionApproval(rawText) {
     renderAll();
 
     if (el.sessionApprovalStatus) {
-        el.sessionApprovalStatus.textContent = `Signature vérifiée : ${applied} entrée(s) signée(s) par ${clinician.holder}.`;
+        el.sessionApprovalStatus.textContent = window.DwayaI18n.t('signatures_verified', { applied, holder: clinician.holder });
         el.sessionApprovalStatus.classList.remove('hidden');
     }
     return true;
@@ -3024,6 +3114,8 @@ function applyVaultExtras(decrypted) {
     // Une identité praticien d'une version transitoire reste dans un ancien coffre :
     // elle n'est ni lue ni utilisée ici, et disparaît à la prochaine écriture.
     AppState.archivedMedications = sanitizeArchivedMedications(data.archivedMedications);
+    AppState.medicalRecords = sanitizeMedicalRecords(data.medicalRecords);
+    if (window.syncMedicalRecordsFromVault) window.syncMedicalRecordsFromVault(AppState.medicalRecords);
     AppState.practitioners = sanitizePractitioners(data.practitioners);
     AppState.patientProfile = sanitizePatientProfile(data.patientProfile);
     AppState.medicationSession = null;
@@ -3131,7 +3223,7 @@ function renderPatientView() {
     if (!AppState.isUnlocked) {
         const msg = document.createElement('p');
         msg.className = "text-slate-500 text-center py-6 text-sm";
-        msg.textContent = "Déverrouillez l'application pour charger les médicaments.";
+        msg.textContent = window.DwayaI18n.t('msg_no_meds');
         el.patientMedList.appendChild(msg);
         el.dailyProgress.textContent = "0/0 pris";
         return;
@@ -3210,12 +3302,12 @@ function renderPatientView() {
             if (isTaken) {
                 const checkBadge = document.createElement('span');
                 checkBadge.className = "text-emerald-600 dark:text-emerald-400 font-extrabold text-sm";
-                checkBadge.textContent = "✓ Validé";
+                checkBadge.textContent = window.DwayaI18n.t('taken');
                 titleContainer.appendChild(checkBadge);
             } else if (isSnoozed) {
                 const snoozeBadge = document.createElement('span');
                 snoozeBadge.className = "px-2 py-0.5 rounded text-[10px] font-bold bg-amber-200 dark:bg-amber-900 text-amber-800 dark:text-amber-200";
-                snoozeBadge.textContent = "⏰ Repoussé";
+                snoozeBadge.textContent = window.DwayaI18n.t('snoozed');
                 titleContainer.appendChild(snoozeBadge);
             } else if (isOverdue) {
                 const warningBadge = document.createElement('span');
@@ -3404,12 +3496,12 @@ function renderPatientView() {
     if (scheduledTotal === 0 && AppState.medications.length === 0) {
         const noMed = document.createElement('p');
         noMed.className = "text-slate-400 text-center py-6 text-sm";
-        noMed.textContent = "Aucun médicament configuré dans le suivi.";
+        noMed.textContent = window.DwayaI18n.t('msg_no_meds');
         el.patientMedList.appendChild(noMed);
     } else if (scheduledTotal === 0 && AppState.medications.length > 0) {
         const noDose = document.createElement('p');
         noDose.className = "text-slate-400 text-center py-6 text-sm";
-        noDose.textContent = "Aucune prise programmée pour cette date.";
+        noDose.textContent = window.DwayaI18n.t('no_doses_today');
         el.patientMedList.appendChild(noDose);
     }
 
@@ -3533,7 +3625,7 @@ function renderHelperView() {
         if (dayIssues.length === 0) {
             const okMsg = document.createElement('p');
             okMsg.className = "text-slate-500 dark:text-slate-400 text-xs";
-            okMsg.textContent = "Aucune anomalie signalée pour cette date.";
+            okMsg.textContent = window.DwayaI18n.t('no_anomalies');
             el.helperMissedList.appendChild(okMsg);
         } else {
             dayIssues.forEach(issue => {
@@ -3578,7 +3670,7 @@ function renderHelperView() {
     if (filteredLogs.length === 0) {
         const empty = document.createElement('p');
         empty.className = "text-slate-400 text-center py-4 text-xs";
-        empty.textContent = "Aucune action dans cette période.";
+        empty.textContent = window.DwayaI18n.t('no_actions');
         el.helperLogList.appendChild(empty);
         el.btnLoadMoreLogs?.classList.add('hidden');
         return;
@@ -3635,13 +3727,13 @@ function renderPractitionerView() {
     msg.className = 'text-slate-400 text-center py-4 text-sm';
 
     if (!AppState.isUnlocked) {
-        msg.textContent = 'Déverrouillez l’application pour voir vos praticiens.';
+        msg.textContent = window.DwayaI18n.t('no_practitioners');
         el.practitionerList.appendChild(msg);
         return;
     }
 
     if (AppState.practitioners.length === 0) {
-        msg.textContent = 'Aucun praticien enregistré pour l’instant.';
+        msg.textContent = window.DwayaI18n.t('no_practitioners');
         el.practitionerList.appendChild(msg);
         return;
     }
@@ -3817,7 +3909,7 @@ function renderMedicationManager() {
     if (!AppState.isUnlocked) {
         const msg = document.createElement('p');
         msg.className = "text-slate-400 text-center py-4 text-sm";
-        msg.textContent = "Coffre verrouillé. Déverrouillez pour gérer vos médicaments.";
+        msg.textContent = window.DwayaI18n.t('vault_locked');
         el.medManagerList.appendChild(msg);
         return;
     }
@@ -3832,7 +3924,7 @@ function renderMedicationManager() {
     if (filteredMeds.length === 0) {
         const msg = document.createElement('p');
         msg.className = "text-slate-400 text-center py-4 text-sm";
-        msg.textContent = "Aucun médicament trouvé pour cette spécialité.";
+        msg.textContent = window.DwayaI18n.t('no_meds_specialty');
         el.medManagerList.appendChild(msg);
         return;
     }
