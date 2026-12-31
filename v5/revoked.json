@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "typ": "v5-revocation",
+  "kid": "root-2026",
+  "serial": 1,
+  "generatedAt": "2026-12-11T00:17:27.655Z",
+  "entries": [],
+  "sig": "vjDdePF_O7t0Nie9-7m2EBwTl6Xl4x2EiomkuNZqyg5jfiuPhrrgqF4XsD21VzrsDnPzx4xqEDPMDfrS4Oyqkg"
+}

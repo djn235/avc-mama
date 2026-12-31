@@ -1,0 +1,21 @@
+{
+  "id": "dwaya-pwa",
+  "name": "Dwaya - Version Modulaire",
+  "short_name": "Dwaya",
+  "description": "Dwaya : suivi des prises de médicaments hors ligne, chiffré, sans compte ni traceur.",
+  "lang": "fr",
+  "scope": "./",
+  "start_url": "./start.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#059669",
+  "categories": ["medical", "health"],
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
